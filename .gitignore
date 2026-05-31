@@ -1,6 +1,8 @@
 # Изображения
+app/src/main/assets/icons/*.png
 app/src/main/assets/icons/cards/*.png
 app/src/main/assets/icons/portraits/*.png
+!app/src/main/assets/icons/.gitkeep
 !app/src/main/assets/icons/cards/.gitkeep
 !app/src/main/assets/icons/portraits/.gitkeep
 
