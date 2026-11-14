@@ -45,6 +45,7 @@ import java.util.Locale
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.material.icons.filled.MoreVert
 import kotlinx.coroutines.flow.first
+import androidx.compose.ui.platform.LocalConfiguration
 
 fun formatNumber(n: Long): String = NumberFormat.getNumberInstance(Locale.getDefault()).format(n)
 
@@ -84,6 +85,9 @@ fun UpgradeScreen(
     var filterSlot by remember { mutableStateOf("Все") }
     var filterStellactrum by remember { mutableStateOf("Все") }
     var searchQuery by remember { mutableStateOf("") }
+    // меняется после загрузки/обновления таблицы затрат из API,
+    // чтобы пересчитались уже отрисованные "Нужно: ..."
+    var costsVersion by remember { mutableIntStateOf(0) }
 
     val characters = listOf("Все", "Xavier", "Zayne", "Rafayel", "Sylus", "Caleb")
     val rarities = listOf("Все", "5", "4", "3")
@@ -104,6 +108,8 @@ fun UpgradeScreen(
     }
 
     LaunchedEffect(Unit) {
+        AppModule.upgradeRepository.refreshCosts()
+        costsVersion++ // пересчитать "Нужно" после загрузки таблицы затрат
         allMemories = memoryRepository.getAllFromDatabase()
         plans = upgradeRepository.getAllPlans()
     }
@@ -163,7 +169,7 @@ fun UpgradeScreen(
                         Card(modifier = Modifier.fillMaxWidth().clickable { selectedMemory = memory; fromLevel = plan.fromLevel; toLevel = plan.toLevel; isEditing = true; editingPlanId = plan.id; fromCardDetail = false; showCalcDialog = true }, colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant)) {
                             Row(modifier = Modifier.padding(12.dp), verticalAlignment = Alignment.CenterVertically) {
                                 SubcomposeAsyncImage(
-                                    model = "file:///android_asset/icons/cards/${memory.iconArt.replace(" ", "_")}",
+                                    model = "file://${context.filesDir}/icons/cards/${memory.iconArt}",
                                     contentDescription = null,
                                     imageLoader = imageLoader,
                                     modifier = Modifier.size(48.dp).clip(RoundedCornerShape(8.dp)),
@@ -184,9 +190,9 @@ fun UpgradeScreen(
                                 Spacer(Modifier.width(12.dp))
                                 Column(modifier = Modifier.weight(1f)) {
                                     Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-                                        SubcomposeAsyncImage(model = "file:///android_asset/icons/${memory.stellactrumType}_icon.png", null, imageLoader, Modifier.size(14.dp), error = { Text("●") })
-                                        SubcomposeAsyncImage(model = "file:///android_asset/icons/${memory.rarity}_star.png", null, imageLoader, Modifier.size(20.dp), error = { Text("★") })
-                                        SubcomposeAsyncImage(model = "file:///android_asset/icons/${memory.slotType}_icon.png", null, imageLoader, Modifier.size(14.dp), error = { Text("◉") })
+                                        SubcomposeAsyncImage(model = AppModule.iconRepository.iconUrl("stellactrum_${memory.stellactrumType.lowercase()}"), null, imageLoader, Modifier.size(14.dp), error = { Text("●") })
+                                        SubcomposeAsyncImage(model = AppModule.iconRepository.iconUrl("rarity_${memory.rarity}"), null, imageLoader, Modifier.size(20.dp), error = { Text("★") })
+                                        SubcomposeAsyncImage(model = AppModule.iconRepository.iconUrl("position_${memory.slotType.lowercase()}"), null, imageLoader, Modifier.size(14.dp), error = { Text("◉") })
                                     }
                                     Text(memory.name, style = MaterialTheme.typography.bodyMedium)
                                     Text("${plan.fromLevel} → ${plan.toLevel}", style = MaterialTheme.typography.bodySmall)
@@ -231,13 +237,13 @@ fun UpgradeScreen(
                 }, modifier = Modifier.weight(1f)) { Text("Сохранить") } } }
             ) { padding ->
                 Column(Modifier.fillMaxSize().padding(padding).verticalScroll(rememberScrollState()).padding(16.dp)) {
-                    Row(verticalAlignment = Alignment.CenterVertically) { SubcomposeAsyncImage(model = "file:///android_asset/icons/Gold_icon.png", null, imageLoader, Modifier.size(24.dp), error = { Text("🪙") }); Spacer(Modifier.width(8.dp)); Text("Золото:", style = MaterialTheme.typography.titleSmall) }
+                    Row(verticalAlignment = Alignment.CenterVertically) { SubcomposeAsyncImage(model = AppModule.iconRepository.iconUrl("gold"), null, imageLoader, Modifier.size(24.dp), error = { Text("🪙") }); Spacer(Modifier.width(8.dp)); Text("Золото:", style = MaterialTheme.typography.titleSmall) }
                     OutlinedTextField(value = editGold, onValueChange = { editGold = it }, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number), modifier = Modifier.fillMaxWidth(), singleLine = true)
                     Spacer(Modifier.height(16.dp))
                     stellactrums.forEach { stella ->
                         if (stella != "Все") {
                             val cur = editCrystals[stella] ?: CrystalOwned()
-                            Row(verticalAlignment = Alignment.CenterVertically) { SubcomposeAsyncImage(model = "file:///android_asset/icons/${stella}_icon.png", null, imageLoader, Modifier.size(24.dp), error = { Text("●") }); Spacer(Modifier.width(8.dp)); Text("Цвет $stella:", style = MaterialTheme.typography.titleSmall) }
+                            Row(verticalAlignment = Alignment.CenterVertically) { SubcomposeAsyncImage(model = AppModule.iconRepository.iconUrl("stellactrum_${stella.lowercase()}"), null, imageLoader, Modifier.size(24.dp), error = { Text("●") }); Spacer(Modifier.width(8.dp)); Text("Цвет $stella:", style = MaterialTheme.typography.titleSmall) }
                             Spacer(Modifier.height(4.dp))
                             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                                 OutlinedTextField(value = if (cur.n == 0L) "" else cur.n.toString(), onValueChange = { editCrystals[stella] = CrystalOwned(n = it.toLongOrNull() ?: 0, r = cur.r, sr = cur.sr, gold = cur.gold) }, label = { Text("N") }, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number), modifier = Modifier.weight(1f), singleLine = true)
@@ -260,9 +266,14 @@ fun UpgradeScreen(
         Dialog(onDismissRequest = { showSummary = false }, properties = DialogProperties(usePlatformDefaultWidth = false)) {
             Scaffold(topBar = { TopAppBar(title = { Text("Итог") }, navigationIcon = { IconButton(onClick = { showSummary = false }) { Icon(Icons.AutoMirrored.Filled.ArrowBack, "Назад") } }) }) { padding ->
                 val summaryByColor = mutableMapOf<String, CrystalOwned>()
+                val heartsNeeded = mutableMapOf<String, Int>()
+                val costsState = costsVersion // пересчитываем после загрузки таблицы затрат
+                var totalExp = 0L
                 plans.mapNotNull { p -> allMemories.find { it.pageName == p.memoryPageName }?.let { Triple(it, p.fromLevel, p.toLevel) } }.forEach { (mem, from, to) ->
                     val costs = upgradeRepository.calculateCosts(mem.rarity, from, to); val stella = mem.stellactrumType; val cur = summaryByColor[stella] ?: CrystalOwned()
                     summaryByColor[stella] = CrystalOwned(cur.n + costs.sumOf { it.n.toLong() }, cur.r + costs.sumOf { it.r.toLong() }, cur.sr + costs.sumOf { it.sr.toLong() }, cur.gold + costs.sumOf { it.gold.toLong() })
+                    totalExp += costs.sumOf { it.exp }
+                    costs.mapNotNull { it.heart }.forEach { h -> heartsNeeded[h] = (heartsNeeded[h] ?: 0) + 1 }
                 }
                 Column(Modifier.fillMaxSize().padding(padding).verticalScroll(rememberScrollState()).padding(16.dp)) {
                     Text("Необходимые ресурсы на все активные планы:", style = MaterialTheme.typography.bodyMedium)
@@ -270,17 +281,29 @@ fun UpgradeScreen(
                     summaryByColor.forEach { (stella, needed) ->
                         val on = ownedCrystals[stella]?.n ?: 0; val or = ownedCrystals[stella]?.r ?: 0; val osr = ownedCrystals[stella]?.sr ?: 0
                         Text("Цвет $stella:", style = MaterialTheme.typography.titleSmall)
-                        if (needed.n > 0L) Row(verticalAlignment = Alignment.CenterVertically) { SubcomposeAsyncImage(model = "file:///android_asset/icons/${stella}_Crystal_N_icon.png", null, imageLoader, Modifier.size(20.dp), error = { Text("💎") }); Spacer(Modifier.width(4.dp)); Text("N: нужно ${formatNumber(needed.n)}, осталось ${formatNumber((needed.n - on).coerceAtLeast(0))}") }
-                        if (needed.r > 0L) Row(verticalAlignment = Alignment.CenterVertically) { SubcomposeAsyncImage(model = "file:///android_asset/icons/${stella}_Crystal_R_icon.png", null, imageLoader, Modifier.size(20.dp), error = { Text("💎") }); Spacer(Modifier.width(4.dp)); Text("R: нужно ${formatNumber(needed.r)}, осталось ${formatNumber((needed.r - or).coerceAtLeast(0))}") }
-                        if (needed.sr > 0L) Row(verticalAlignment = Alignment.CenterVertically) { SubcomposeAsyncImage(model = "file:///android_asset/icons/${stella}_Crystal_SR_icon.png", null, imageLoader, Modifier.size(20.dp), error = { Text("💎") }); Spacer(Modifier.width(4.dp)); Text("SR: нужно ${formatNumber(needed.sr)}, осталось ${formatNumber((needed.sr - osr).coerceAtLeast(0))}") }
+                        if (needed.n > 0L) Row(verticalAlignment = Alignment.CenterVertically) { SubcomposeAsyncImage(model = AppModule.iconRepository.iconUrl("crystal_n_${stella.lowercase()}"), null, imageLoader, Modifier.size(20.dp), error = { Text("💎") }); Spacer(Modifier.width(4.dp)); Text("N: нужно ${formatNumber(needed.n)}, осталось ${formatNumber((needed.n - on).coerceAtLeast(0))}") }
+                        if (needed.r > 0L) Row(verticalAlignment = Alignment.CenterVertically) { SubcomposeAsyncImage(model = AppModule.iconRepository.iconUrl("crystal_r_${stella.lowercase()}"), null, imageLoader, Modifier.size(20.dp), error = { Text("💎") }); Spacer(Modifier.width(4.dp)); Text("R: нужно ${formatNumber(needed.r)}, осталось ${formatNumber((needed.r - or).coerceAtLeast(0))}") }
+                        if (needed.sr > 0L) Row(verticalAlignment = Alignment.CenterVertically) { SubcomposeAsyncImage(model = AppModule.iconRepository.iconUrl("crystal_sr_${stella.lowercase()}"), null, imageLoader, Modifier.size(20.dp), error = { Text("💎") }); Spacer(Modifier.width(4.dp)); Text("SR: нужно ${formatNumber(needed.sr)}, осталось ${formatNumber((needed.sr - osr).coerceAtLeast(0))}") }
                     }
                     HorizontalDivider(Modifier.padding(vertical = 8.dp))
                     val totalGoldNeeded = summaryByColor.values.sumOf { it.gold }
                     val totalGoldOwned = ownedGoldGlobal.toLongOrNull() ?: 0
                     Row(verticalAlignment = Alignment.CenterVertically) {
-                        SubcomposeAsyncImage(model = "file:///android_asset/icons/Gold_icon.png", null, imageLoader, Modifier.size(20.dp), error = { Text("🪙") })
+                        SubcomposeAsyncImage(model = AppModule.iconRepository.iconUrl("gold"), null, imageLoader, Modifier.size(20.dp), error = { Text("🪙") })
                         Spacer(Modifier.width(4.dp))
                         Text("Золото: нужно ${formatNumber(totalGoldNeeded)}, осталось ${formatNumber((totalGoldNeeded - totalGoldOwned).coerceAtLeast(0))}")
+                    }
+                    if (totalExp > 0L) Row(verticalAlignment = Alignment.CenterVertically) {
+                        SubcomposeAsyncImage(model = AppModule.iconRepository.iconUrl("exp_bottle_sr"), null, imageLoader, Modifier.size(20.dp), error = { Text("🧪") })
+                        Spacer(Modifier.width(4.dp))
+                        Text("Опыт: ${formatNumber(totalExp)}")
+                    }
+                    heartsNeeded.forEach { (heart, count) ->
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            SubcomposeAsyncImage(model = AppModule.iconRepository.iconUrl("awakening_heart_${heart.lowercase()}"), null, imageLoader, Modifier.size(20.dp), error = { Text("💠") })
+                            Spacer(Modifier.width(4.dp))
+                            Text("Сердце пробуждения $heart: $count")
+                        }
                     }
                 }
             }
@@ -328,23 +351,27 @@ fun UpgradeScreen(
                             Text("Персонаж", style = MaterialTheme.typography.labelSmall, modifier = Modifier.padding(start = 16.dp))
                             LazyRow(contentPadding = PaddingValues(horizontal = 8.dp)) { items(characters) { char -> FilterChip(selected = filterCharacter == char, onClick = { filterCharacter = char }, label = { Text(char) }, modifier = Modifier.padding(horizontal = 4.dp)) } }
                             Text("Редкость", style = MaterialTheme.typography.labelSmall, modifier = Modifier.padding(start = 16.dp))
-                            LazyRow(contentPadding = PaddingValues(horizontal = 8.dp)) { items(rarities) { rarity -> FilterChip(selected = filterRarity == rarity, onClick = { filterRarity = rarity }, label = { if (rarity == "Все") Text("Все") else SubcomposeAsyncImage(model = "file:///android_asset/icons/${rarity}_star.png", null, imageLoader, Modifier.size(24.dp), error = { Text("★") }) }, modifier = Modifier.padding(horizontal = 4.dp)) } }
+                            LazyRow(contentPadding = PaddingValues(horizontal = 8.dp)) { items(rarities) { rarity -> FilterChip(selected = filterRarity == rarity, onClick = { filterRarity = rarity }, label = { if (rarity == "Все") Text("Все") else SubcomposeAsyncImage(model = AppModule.iconRepository.iconUrl("rarity_${rarity}"), null, imageLoader, Modifier.size(24.dp), error = { Text("★") }) }, modifier = Modifier.padding(horizontal = 4.dp)) } }
                             Text("Стеллактрум", style = MaterialTheme.typography.labelSmall, modifier = Modifier.padding(start = 16.dp))
-                            LazyRow(contentPadding = PaddingValues(horizontal = 8.dp)) { items(stellactrums) { stella -> FilterChip(selected = filterStellactrum == stella, onClick = { filterStellactrum = stella }, label = { if (stella == "Все") Text("Все") else Row(verticalAlignment = Alignment.CenterVertically) { SubcomposeAsyncImage(model = "file:///android_asset/icons/${stella}_icon.png", null, imageLoader, Modifier.size(16.dp), error = { Text("●") }); Spacer(Modifier.width(4.dp)); Text(stella) } }, modifier = Modifier.padding(horizontal = 4.dp)) } }
+                            LazyRow(contentPadding = PaddingValues(horizontal = 8.dp)) { items(stellactrums) { stella -> FilterChip(selected = filterStellactrum == stella, onClick = { filterStellactrum = stella }, label = { if (stella == "Все") Text("Все") else Row(verticalAlignment = Alignment.CenterVertically) { SubcomposeAsyncImage(model = AppModule.iconRepository.iconUrl("stellactrum_${stella.lowercase()}"), null, imageLoader, Modifier.size(16.dp), error = { Text("●") }); Spacer(Modifier.width(4.dp)); Text(stella) } }, modifier = Modifier.padding(horizontal = 4.dp)) } }
                             Text("Слот", style = MaterialTheme.typography.labelSmall, modifier = Modifier.padding(start = 16.dp))
-                            LazyRow(contentPadding = PaddingValues(horizontal = 8.dp)) { items(slots) { slot -> FilterChip(selected = filterSlot == slot, onClick = { filterSlot = slot }, label = { if (slot == "Все") Text("Все") else Row(verticalAlignment = Alignment.CenterVertically) { SubcomposeAsyncImage(model = "file:///android_asset/icons/${slot}_icon.png", null, imageLoader, Modifier.size(16.dp), error = { Text("◉") }); Spacer(Modifier.width(4.dp)); Text(slot) } }, modifier = Modifier.padding(horizontal = 4.dp)) } }
+                            LazyRow(contentPadding = PaddingValues(horizontal = 8.dp)) { items(slots) { slot -> FilterChip(selected = filterSlot == slot, onClick = { filterSlot = slot }, label = { if (slot == "Все") Text("Все") else Row(verticalAlignment = Alignment.CenterVertically) { SubcomposeAsyncImage(model = AppModule.iconRepository.iconUrl("position_${slot.lowercase()}"), null, imageLoader, Modifier.size(16.dp), error = { Text("◉") }); Spacer(Modifier.width(4.dp)); Text(slot) } }, modifier = Modifier.padding(horizontal = 4.dp)) } }
                         }
                     }
 
                     HorizontalDivider(modifier = Modifier.padding(vertical = 8.dp))
-                    LazyVerticalGrid(columns = GridCells.Fixed(3), modifier = Modifier.fillMaxSize(), contentPadding = PaddingValues(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    val pickerWidth = LocalConfiguration.current.screenWidthDp
+                    val minCardWidthDp = 120f
+                    val pickerColumns = (pickerWidth / minCardWidthDp).toInt().coerceIn(2, 8)
+
+                    LazyVerticalGrid(columns = GridCells.Fixed(pickerColumns), modifier = Modifier.fillMaxSize(), contentPadding = PaddingValues(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         items(filteredMemories.size) { index ->
                             val memory = filteredMemories[index]; val alreadyPlanned = memory.pageName in planPageNames; val isSelected = selectedMemory?.pageName == memory.pageName
                             val emoji = AppModule.memoryRepository.getEmojiForCharacter(memory.featuredCharacter)
                             Card(modifier = Modifier.fillMaxWidth().aspectRatio(0.7f).alpha(if (alreadyPlanned) 0.4f else 1f).clickable(enabled = !alreadyPlanned) { selectedMemory = memory }, colors = CardDefaults.cardColors(containerColor = if (isSelected) MaterialTheme.colorScheme.primaryContainer else MaterialTheme.colorScheme.surfaceVariant)) {
                                 Box(modifier = Modifier.fillMaxSize().padding(4.dp)) {
                                     SubcomposeAsyncImage(
-                                        model = "file:///android_asset/icons/cards/${memory.iconArt.replace(" ", "_")}",
+                                        model = "file://${context.filesDir}/icons/cards/${memory.iconArt}",
                                         contentDescription = memory.name,
                                         imageLoader = imageLoader,
                                         modifier = Modifier.fillMaxWidth(0.85f).aspectRatio(1f).clip(RoundedCornerShape(8.dp)).align(Alignment.TopCenter),
@@ -353,9 +380,9 @@ fun UpgradeScreen(
                                         error = { Box(contentAlignment = Alignment.Center, modifier = Modifier.fillMaxSize()) { Text(emoji, style = MaterialTheme.typography.headlineLarge) } }
                                     )
                                     Row(horizontalArrangement = Arrangement.spacedBy(4.dp), verticalAlignment = Alignment.CenterVertically, modifier = Modifier.align(Alignment.BottomCenter).padding(bottom = 24.dp)) {
-                                        SubcomposeAsyncImage(model = "file:///android_asset/icons/${memory.stellactrumType}_icon.png", null, imageLoader, Modifier.size(16.dp), error = { Text("●") })
-                                        SubcomposeAsyncImage(model = "file:///android_asset/icons/${memory.rarity}_star.png", null, imageLoader, Modifier.size(48.dp), error = { Text("★") })
-                                        SubcomposeAsyncImage(model = "file:///android_asset/icons/${memory.slotType}_icon.png", null, imageLoader, Modifier.size(16.dp), error = { Text("◉") })
+                                        SubcomposeAsyncImage(model = AppModule.iconRepository.iconUrl("stellactrum_${memory.stellactrumType.lowercase()}"), null, imageLoader, Modifier.size(16.dp), error = { Text("●") })
+                                        SubcomposeAsyncImage(model = AppModule.iconRepository.iconUrl("rarity_${memory.rarity}"), null, imageLoader, Modifier.size(48.dp), error = { Text("★") })
+                                        SubcomposeAsyncImage(model = AppModule.iconRepository.iconUrl("position_${memory.slotType.lowercase()}"), null, imageLoader, Modifier.size(16.dp), error = { Text("◉") })
                                     }
                                     Column(modifier = Modifier.align(Alignment.BottomCenter).padding(bottom = 2.dp), horizontalAlignment = Alignment.CenterHorizontally) { Text(text = memory.name, style = MaterialTheme.typography.labelSmall, maxLines = 2, color = MaterialTheme.colorScheme.onSurface, modifier = Modifier.padding(horizontal = 2.dp)) }
                                 }
@@ -375,7 +402,10 @@ fun UpgradeScreen(
         var ownedGold by remember { mutableStateOf(ownedGoldGlobal) }
 
         val costs = upgradeRepository.calculateCosts(mem.rarity, fromLevel, toLevel)
+        val costsState = costsVersion // перечитываем таблицу после её загрузки из API
         val tN = costs.sumOf { it.n.toLong() }; val tR = costs.sumOf { it.r.toLong() }; val tSR = costs.sumOf { it.sr.toLong() }; val tG = costs.sumOf { it.gold.toLong() }
+        val tExp = costs.sumOf { it.exp }
+        val awakeningHeart = costs.mapNotNull { it.heart }.firstOrNull()
         val oNI = ownedN.toLongOrNull() ?: 0; val oRI = ownedR.toLongOrNull() ?: 0; val oSRI = ownedSR.toLongOrNull() ?: 0; val oGI = ownedGold.toLongOrNull() ?: 0
 
         Dialog(onDismissRequest = { ownedCrystals = ownedCrystals + (stella to CrystalOwned(oNI, oRI, oSRI, oGI)); showCalcDialog = false; if (fromCardDetail) onBack() else if (!isEditing) showMemoryPicker = true }, properties = DialogProperties(usePlatformDefaultWidth = false)) {
@@ -391,10 +421,12 @@ fun UpgradeScreen(
                     Row(Modifier.fillMaxWidth(), Arrangement.spacedBy(8.dp)) { OutlinedButton(onClick = { fromLevel = 0; toLevel = 10 }, Modifier.weight(1f)) { Text("Сброс") }; Button(onClick = { toLevel = 80 }, Modifier.weight(1f)) { Text("Max lvl") } }
                     Spacer(Modifier.height(12.dp)); HorizontalDivider(); Spacer(Modifier.height(8.dp))
                     Text("Нужно:", style = MaterialTheme.typography.titleSmall)
-                    if (tN > 0L) Row(verticalAlignment = Alignment.CenterVertically) { SubcomposeAsyncImage(model = "file:///android_asset/icons/${stella}_Crystal_N_icon.png", null, imageLoader, Modifier.size(20.dp), error = { Text("💎") }); Spacer(Modifier.width(4.dp)); Text("N-кристаллы: ${formatNumber(tN)}") }
-                    if (tR > 0L) Row(verticalAlignment = Alignment.CenterVertically) { SubcomposeAsyncImage(model = "file:///android_asset/icons/${stella}_Crystal_R_icon.png", null, imageLoader, Modifier.size(20.dp), error = { Text("💎") }); Spacer(Modifier.width(4.dp)); Text("R-кристаллы: ${formatNumber(tR)}") }
-                    if (tSR > 0L) Row(verticalAlignment = Alignment.CenterVertically) { SubcomposeAsyncImage(model = "file:///android_asset/icons/${stella}_Crystal_SR_icon.png", null, imageLoader, Modifier.size(20.dp), error = { Text("💎") }); Spacer(Modifier.width(4.dp)); Text("SR-кристаллы: ${formatNumber(tSR)}") }
-                    Row(verticalAlignment = Alignment.CenterVertically) { SubcomposeAsyncImage(model = "file:///android_asset/icons/Gold_icon.png", null, imageLoader, Modifier.size(20.dp), error = { Text("🪙") }); Spacer(Modifier.width(4.dp)); Text("Золото: ${formatNumber(tG)}") }
+                    if (tN > 0L) Row(verticalAlignment = Alignment.CenterVertically) { SubcomposeAsyncImage(model = AppModule.iconRepository.iconUrl("crystal_n_${stella.lowercase()}"), null, imageLoader, Modifier.size(20.dp), error = { Text("💎") }); Spacer(Modifier.width(4.dp)); Text("N-кристаллы: ${formatNumber(tN)}") }
+                    if (tR > 0L) Row(verticalAlignment = Alignment.CenterVertically) { SubcomposeAsyncImage(model = AppModule.iconRepository.iconUrl("crystal_r_${stella.lowercase()}"), null, imageLoader, Modifier.size(20.dp), error = { Text("💎") }); Spacer(Modifier.width(4.dp)); Text("R-кристаллы: ${formatNumber(tR)}") }
+                    if (tSR > 0L) Row(verticalAlignment = Alignment.CenterVertically) { SubcomposeAsyncImage(model = AppModule.iconRepository.iconUrl("crystal_sr_${stella.lowercase()}"), null, imageLoader, Modifier.size(20.dp), error = { Text("💎") }); Spacer(Modifier.width(4.dp)); Text("SR-кристаллы: ${formatNumber(tSR)}") }
+                    Row(verticalAlignment = Alignment.CenterVertically) { SubcomposeAsyncImage(model = AppModule.iconRepository.iconUrl("gold"), null, imageLoader, Modifier.size(20.dp), error = { Text("🪙") }); Spacer(Modifier.width(4.dp)); Text("Золото: ${formatNumber(tG)}") }
+                    if (tExp > 0L) Row(verticalAlignment = Alignment.CenterVertically) { SubcomposeAsyncImage(model = AppModule.iconRepository.iconUrl("exp_bottle_sr"), null, imageLoader, Modifier.size(20.dp), error = { Text("🧪") }); Spacer(Modifier.width(4.dp)); Text("Опыт: ${formatNumber(tExp)}") }
+                    if (awakeningHeart != null) Row(verticalAlignment = Alignment.CenterVertically) { SubcomposeAsyncImage(model = AppModule.iconRepository.iconUrl("awakening_heart_${awakeningHeart.lowercase()}"), null, imageLoader, Modifier.size(20.dp), error = { Text("💠") }); Spacer(Modifier.width(4.dp)); Text("Сердце пробуждения: $awakeningHeart") }
                     Spacer(Modifier.height(8.dp)); HorizontalDivider(); Spacer(Modifier.height(8.dp))
                     Text("Есть в наличии:", style = MaterialTheme.typography.titleSmall)
                     OutlinedTextField(ownedN, { ownedN = it }, label = { Text("N-кристаллы") }, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number), modifier = Modifier.fillMaxWidth(), singleLine = true)

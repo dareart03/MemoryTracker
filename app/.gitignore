@@ -1,9 +1,3 @@
-# Изображения
-main/assets/icons/cards/*.png
-main/assets/icons/portraits/*.png
-!main/assets/icons/cards/.gitkeep
-!main/assets/icons/portraits/.gitkeep
-
 # Сборка
 /build/
 /.gradle/
@@ -15,23 +9,5 @@ main/assets/icons/portraits/*.png
 *.log
 local.properties
 .idea/
-.DS_Store
-
 *.iml
-.gradle
-/local.properties
-/.idea/caches
-/.idea/libraries
-/.idea/modules.xml
-/.idea/workspace.xml
-/.idea/navEditor.xml
-/.idea/assetWizardSettings.xml
 .DS_Store
-/build
-/captures
-.externalNativeBuild
-.cxx
-local.properties
-
-# Исключенные пути проекта
-/app/src/main/assets/icons/portraits/

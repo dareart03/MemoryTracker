@@ -29,6 +29,7 @@ import com.example.memorytracker.AppModule
 import com.example.memorytracker.data.local.entity.MemoryEntity
 import com.example.memorytracker.data.repository.MemoryRepository
 import com.example.memorytracker.util.createImageLoader
+import androidx.compose.ui.platform.LocalConfiguration
 
 fun Color.isDark(): Boolean {
     val darkness = 1 - (0.299 * red + 0.587 * green + 0.114 * blue)
@@ -54,13 +55,8 @@ fun CollectionScreen(
     val imageLoader = remember { createImageLoader(context) }
 
     LaunchedEffect(Unit) {
-        var mems = repository.getAllFromDatabase()
-        if (mems.isEmpty()) {
-            val entities = repository.loadFromAssets()
-            repository.saveToDatabase(entities)
-            mems = repository.getAllFromDatabase()
-        }
-        memories = mems
+        // Данные уже синхронизированы с API в MainActivity при запуске
+        memories = repository.getAllFromDatabase()
     }
 
     val characters = listOf("Все", "Xavier", "Zayne", "Rafayel", "Sylus", "Caleb")
@@ -138,7 +134,7 @@ fun CollectionScreen(
                                 label = {
                                     if (rarity == "Все") Text("Все")
                                     else AsyncImage(
-                                        model = "file:///android_asset/icons/${rarity}_star.png",
+                                        model = AppModule.iconRepository.iconUrl("rarity_${rarity}"),
                                         contentDescription = "${rarity}★",
                                         imageLoader = imageLoader,
                                         modifier = Modifier.size(24.dp)
@@ -162,7 +158,7 @@ fun CollectionScreen(
                                     if (stella == "Все") Text("Все")
                                     else Row(verticalAlignment = Alignment.CenterVertically) {
                                         AsyncImage(
-                                            model = "file:///android_asset/icons/${stella}_icon.png",
+                                            model = AppModule.iconRepository.iconUrl("stellactrum_${stella.lowercase()}"),
                                             contentDescription = stella,
                                             imageLoader = imageLoader,
                                             modifier = Modifier.size(16.dp)
@@ -189,7 +185,7 @@ fun CollectionScreen(
                                     if (slot == "Все") Text("Все")
                                     else Row(verticalAlignment = Alignment.CenterVertically) {
                                         AsyncImage(
-                                            model = "file:///android_asset/icons/${slot}_icon.png",
+                                            model = AppModule.iconRepository.iconUrl("position_${slot.lowercase()}"),
                                             contentDescription = slot,
                                             imageLoader = imageLoader,
                                             modifier = Modifier.size(16.dp)
@@ -220,8 +216,12 @@ fun CollectionScreen(
                 }
             }
 
+            val screenWidth = LocalConfiguration.current.screenWidthDp
+            val minCardWidthDp = 120f
+            val columns = (screenWidth / minCardWidthDp).toInt().coerceIn(2, 8)
+
             LazyVerticalGrid(
-                columns = GridCells.Fixed(3),
+                columns = GridCells.Fixed(columns),
                 modifier = Modifier.fillMaxSize(),
                 contentPadding = PaddingValues(8.dp),
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
@@ -250,7 +250,7 @@ fun CollectionScreen(
                                 Spacer(modifier = Modifier.height(8.dp))
 
                                 SubcomposeAsyncImage(
-                                    model = "file:///android_asset/icons/cards/${memory.iconArt.replace(" ", "_")}",
+                                    model = "file://${context.filesDir}/icons/cards/${memory.iconArt}",
                                     contentDescription = memory.name,
                                     imageLoader = imageLoader,
                                     modifier = Modifier
@@ -289,19 +289,19 @@ fun CollectionScreen(
                                 modifier = Modifier.align(Alignment.BottomCenter).padding(bottom = 20.dp)
                             ) {
                                 AsyncImage(
-                                    model = "file:///android_asset/icons/${memory.stellactrumType}_icon.png",
+                                    model = AppModule.iconRepository.iconUrl("stellactrum_${memory.stellactrumType.lowercase()}"),
                                     contentDescription = null,
                                     imageLoader = imageLoader,
                                     modifier = Modifier.size(16.dp)
                                 )
                                 AsyncImage(
-                                    model = "file:///android_asset/icons/${memory.rarity}_star.png",
+                                    model = AppModule.iconRepository.iconUrl("rarity_${memory.rarity}"),
                                     contentDescription = null,
                                     imageLoader = imageLoader,
                                     modifier = Modifier.size(48.dp)
                                 )
                                 AsyncImage(
-                                    model = "file:///android_asset/icons/${memory.slotType}_icon.png",
+                                    model = AppModule.iconRepository.iconUrl("position_${memory.slotType.lowercase()}"),
                                     contentDescription = null,
                                     imageLoader = imageLoader,
                                     modifier = Modifier.size(16.dp)

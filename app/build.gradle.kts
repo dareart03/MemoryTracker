@@ -64,9 +64,8 @@ dependencies {
     // Navigation
     implementation(libs.navigation.compose)
 
-    // Retrofit
-    implementation(libs.retrofit)
-    implementation(libs.retrofit.converter.gson)
+    // Сеть (data API + скачивание картинок)
+    implementation(libs.okhttp)
 
     // Coil
     implementation(libs.coil.compose)

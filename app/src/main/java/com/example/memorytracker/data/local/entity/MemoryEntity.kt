@@ -19,6 +19,10 @@ data class MemoryEntity(
     @ColumnInfo(name = "icon_art")
     val iconArt: String,
 
+    // Имя файла в images.zip (папка portraits/), приходит из API как есть
+    @ColumnInfo(name = "portrait_art")
+    val portraitArt: String = "",
+
     @ColumnInfo(name = "stellactrum_type")
     val stellactrumType: String,
 

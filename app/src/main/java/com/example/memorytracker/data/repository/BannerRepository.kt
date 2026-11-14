@@ -1,23 +1,23 @@
 package com.example.memorytracker.data.repository
 
-import android.content.Context
 import com.example.memorytracker.data.local.dao.BannerDao
 import com.example.memorytracker.data.local.entity.BannerEntity
-import com.google.gson.Gson
-import com.google.gson.reflect.TypeToken
+import com.example.memorytracker.data.remote.api.LadsDataSource
+import com.example.memorytracker.data.remote.model.BannerDto
 
 class BannerRepository(
     private val dao: BannerDao,
-    private val context: Context
+    private val api: LadsDataSource
 ) {
-    suspend fun loadFromAssets() {
-        val json = context.assets.open("banners.json").bufferedReader().readText()
-        val type = object : TypeToken<List<BannerJson>>() {}.type
-        val banners: List<BannerJson> = Gson().fromJson(json, type)
-
-        val entities = banners.map { it.toEntity() }
+    /**
+     * Полностью перезаписывает таблицу баннеров данными из API
+     * (пользовательского состояния у баннеров нет, поэтому merge
+     * не нужен). Без сети берётся последний закэшированный ответ.
+     */
+    suspend fun syncWithApi() {
+        val banners = api.fetchBanners()
         dao.deleteAll()
-        dao.insertAll(entities)
+        dao.insertAll(banners.map { it.toEntity() })
     }
 
     suspend fun getAll(): List<BannerEntity> = dao.getAll()
@@ -25,18 +25,10 @@ class BannerRepository(
     suspend fun findByDate(date: String): List<BannerEntity> = dao.findByDate(date)
 }
 
-data class BannerJson(
-    val name: String,
-    val poolType: String,
-    val startDate: String,
-    val endDate: String,
-    val featuredMemories: List<String>?
-) {
-    fun toEntity() = BannerEntity(
-        name = name,
-        poolType = poolType,
-        startDate = startDate,
-        endDate = endDate,
-        featuredMemories = featuredMemories?.joinToString(";;") ?: ""
-    )
-}
+fun BannerDto.toEntity() = BannerEntity(
+    name = name,
+    poolType = kind,
+    startDate = startDate,
+    endDate = endDate,
+    featuredMemories = featuredMemories.joinToString(";;")
+)

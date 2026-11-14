@@ -3,36 +3,49 @@ package com.example.memorytracker.data.repository
 import android.content.Context
 import com.example.memorytracker.data.local.dao.MemoryDao
 import com.example.memorytracker.data.local.entity.MemoryEntity
-import com.google.gson.Gson
-import com.google.gson.reflect.TypeToken
+import com.example.memorytracker.data.remote.api.LadsDataSource
+import com.example.memorytracker.data.remote.model.MemoryDto
 import java.io.File
 
 class MemoryRepository(
     private val dao: MemoryDao,
-    private val context: Context
+    private val context: Context,
+    private val api: LadsDataSource
 ) {
-    suspend fun loadFromAssets(): List<MemoryEntity> {
-        val json = context.assets.open("memories.json").bufferedReader().readText()
-        val type = object : TypeToken<List<MemoryJson>>() {}.type
-        val memories: List<MemoryJson> = Gson().fromJson(json, type)
-        val entities = memories.map { it.toEntity() }
+    /**
+     * Синхронизирует базу с актуальными данными data API:
+     * - НОВЫЕ карточки (которых нет в базе) -- добавляются как есть
+     * - СУЩЕСТВУЮЩИЕ карточки -- игровые поля (статы, stellactrumType,
+     *   название и т.п.) обновляются, но isOwned и currentRank сохраняются
+     *   как были у пользователя, а не сбрасываются на значения по умолчанию.
+     *
+     * Вызывается при КАЖДОМ запуске приложения. Если сети нет, берётся
+     * последний закэшированный ответ API (см. LadsDataSource); кэша нет
+     * только при самом первом запуске без сети -- тогда бросается
+     * IOException и база остаётся как есть.
+     */
+    suspend fun syncWithApi() {
+        val dtos = api.fetchMemories()
+        val existingByName = dao.getAll().associateBy { it.name }
 
-        // Логируем количество
-        println("MEMORIES: Загружено ${entities.size} карточек из assets")
+        val merged = dtos.map { dto ->
+            val fresh = dto.toEntity()
+            val existing = existingByName[fresh.name]
+            if (existing != null) {
+                fresh.copy(isOwned = existing.isOwned, currentRank = existing.currentRank)
+            } else {
+                fresh
+            }
+        }
 
-        // Проверяем, какие карточки новые
-        val existingNames = dao.getAll().map { it.name }.toSet()
-        val newCards = entities.filter { it.name !in existingNames }
+        println("MEMORIES: Загружено ${merged.size} карточек из API")
+        val newCards = merged.filter { it.name !in existingByName.keys }
         if (newCards.isNotEmpty()) {
             println("MEMORIES: Новых карточек: ${newCards.size}")
             newCards.forEach { println("  + ${it.name}") }
         }
 
-        return entities
-    }
-
-    suspend fun saveToDatabase(entities: List<MemoryEntity>) {
-        dao.insertAll(entities)
+        dao.insertAll(merged)
     }
 
     suspend fun getAllFromDatabase(): List<MemoryEntity> = dao.getAll()
@@ -53,42 +66,26 @@ class MemoryRepository(
     }
 
     fun hasIconFile(iconArt: String): Boolean {
-        val filename = iconArt.replace(" ", "_")
-        val file = File(context.filesDir, "icons/cards/$filename")
+        if (iconArt.isEmpty()) return false
+        val file = File(context.filesDir, "icons/cards/$iconArt")
         return file.exists()
     }
 }
 
-data class MemoryJson(
-    val page: String,
-    val name: String,
-    val featuredCharacter: String,
-    val iconArt: String,
-    val stellactrumType: String,
-    val rarity: String,
-    val slotType: String,
-    val baseHp: String,
-    val baseAtk: String,
-    val baseDef: String,
-    val baseCritRate: String,
-    val baseCritDamage: String,
-    val talent: String,
-    val releaseDate: String
-) {
-    fun toEntity() = MemoryEntity(
-        pageName = page,
-        name = name,
-        featuredCharacter = featuredCharacter,
-        iconArt = iconArt,
-        stellactrumType = stellactrumType,
-        rarity = rarity,
-        slotType = slotType,
-        baseHp = baseHp,
-        baseAtk = baseAtk,
-        baseDef = baseDef,
-        baseCritRate = baseCritRate,
-        baseCritDamage = baseCritDamage,
-        talent = talent,
-        releaseDate = releaseDate
-    )
-}
+fun MemoryDto.toEntity() = MemoryEntity(
+    pageName = page,
+    name = name,
+    featuredCharacter = featuredCharacter,
+    iconArt = iconArt,
+    portraitArt = portraitArt,
+    stellactrumType = stellactrumType,
+    rarity = rarity,
+    slotType = slotType,
+    baseHp = baseHp,
+    baseAtk = baseAtk,
+    baseDef = baseDef,
+    baseCritRate = baseCritRate,
+    baseCritDamage = baseCritDamage,
+    talent = talent,
+    releaseDate = releaseDate
+)

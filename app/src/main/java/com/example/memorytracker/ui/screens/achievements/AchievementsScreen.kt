@@ -14,19 +14,25 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import coil.compose.AsyncImage
+import com.example.memorytracker.AppModule
+import com.example.memorytracker.data.remote.model.RewardDto
 import com.example.memorytracker.util.createImageLoader
+import androidx.compose.ui.draw.alpha
 import com.google.gson.Gson
 import com.google.gson.reflect.TypeToken
-import androidx.compose.ui.draw.alpha
+import kotlinx.coroutines.launch
 
 data class Achievement(
     val id: String,
     val title: String,
     val description: String,
     val category: String,
-    val hiddenCategory: String? = null,
-    val reward: String = "",
-    val isCompleted: Boolean = false
+    val hidden: Boolean = false,
+    val rewards: List<RewardDto> = emptyList(),
+    val isCompleted: Boolean = false,
+    val prevTitle: String? = null  // явное указание предыдущего в цепочке,
+    // используется когда автоопределение по названию
+    // не работает из-за непоследовательных имён на вики
 )
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -34,41 +40,60 @@ data class Achievement(
 fun AchievementsScreen(onBack: () -> Unit) {
     val context = LocalContext.current
     val imageLoader = remember { createImageLoader(context) }
+    val scope = rememberCoroutineScope()
     var achievements by remember { mutableStateOf<List<Achievement>>(emptyList()) }
     var searchQuery by remember { mutableStateOf("") }
     var selectedCategory by remember { mutableStateOf("Все") }
+    val gson = remember { Gson() }
 
     LaunchedEffect(Unit) {
-        val json = context.assets.open("achievements.json").bufferedReader().readText()
-        val type = object : TypeToken<List<Achievement>>() {}.type
-        achievements = Gson().fromJson(json, type)
+        val entities = AppModule.achievementRepository.getAll()
+        val rewardType = object : TypeToken<List<RewardDto>>() {}.type
+        achievements = entities.map { entity ->
+            Achievement(
+                id = entity.id,
+                title = entity.title,
+                description = entity.description,
+                category = entity.category,
+                hidden = entity.hidden,
+                rewards = gson.fromJson(entity.reward, rewardType) ?: emptyList(),
+                isCompleted = entity.isCompleted,
+                prevTitle = entity.prevTitle
+            )
+        }
     }
 
-    // Группировка накопительных достижений
-    val sequentialGroups = achievements
-        .filter { it.title.contains(Regex(" I$| II$| III$| IV$| V$| VI$| VII$| VIII$| IX$| X$")) }
-        .groupBy { it.title.replace(Regex(" (I|II|III|IV|V|VI|VII|VIII|IX|X)$"), "") }
-
     fun extractBaseAndSuffix(title: String): Pair<String, String?> {
+        // Суффикс -- последнее слово всего названия (после последнего " / " если есть).
+        // В LADS названия цепочек бывают двух видов:
+        //   1. "Stargazer I"  ->  убираем " I" с конца, база = "Stargazer"
+        //   2. "Under Deepspace Clear I / Main Story Clear I"  ->  суффикс " I"
+        //      присутствует в ОБЕИХ частях, поэтому убираем его из каждой части
+        //      отдельно, база = "Under Deepspace Clear / Main Story Clear"
+        val romanNumerals = listOf("I", "II", "III", "IV", "V", "VI", "VII", "VIII", "IX", "X")
+        val lastWord = title.split(" ").lastOrNull()?.trim() ?: return title to null
+        if (lastWord !in romanNumerals) return title to null
+
         val parts = title.split(" / ")
-        if (parts.size == 2) {
-            val suffix = parts.last().split(" ").lastOrNull()?.trim()
-            if (suffix in listOf("I", "II", "III", "IV", "V", "VI", "VII", "VIII", "IX", "X")) {
-                val baseFirst = parts.first().removeSuffix(" $suffix")
-                val base = "$baseFirst / ${parts.last().removeSuffix(" $suffix")}"
-                return base to suffix
-            }
+        val baseParts = parts.map { part ->
+            val partLastWord = part.split(" ").lastOrNull()?.trim()
+            if (partLastWord == lastWord) part.dropLast(lastWord.length).trimEnd()
+            else part
         }
-        val suffix = title.split(" ").lastOrNull()?.trim()
-        if (suffix in listOf("I", "II", "III", "IV", "V", "VI", "VII", "VIII", "IX", "X")) {
-            return title.removeSuffix(" $suffix") to suffix
-        }
-        return title to null
+        val base = baseParts.joinToString(" / ")
+        return base to lastWord
     }
 
     fun isLocked(ach: Achievement): Boolean {
+        // Если в данных явно указан prevTitle -- используем его напрямую,
+        // не полагаясь на автоопределение по названию. API такое поле не
+        // отдаёт (всегда null), но цепочки с последовательными римскими
+        // цифрами в названиях определяются автоматически ниже.
+        if (ach.prevTitle != null) {
+            return achievements.find { it.title == ach.prevTitle }?.isCompleted != true
+        }
+
         val (base, suffix) = extractBaseAndSuffix(ach.title)
-        println("LOCKED CHECK: title=${ach.title}, base=$base, suffix=$suffix")
         if (suffix == null) return false
 
         val order = listOf("I", "II", "III", "IV", "V", "VI", "VII", "VIII", "IX", "X")
@@ -76,11 +101,11 @@ fun AchievementsScreen(onBack: () -> Unit) {
         if (idx <= 0) return false
 
         val prevSuffix = order[idx - 1]
-        val prevTitle = "$base $prevSuffix"
-        println("LOCKED CHECK: looking for prevTitle=$prevTitle")
-        val found = achievements.find { it.title == prevTitle }
-        println("LOCKED CHECK: found=$found, isCompleted=${found?.isCompleted}")
-        return found?.isCompleted != true
+        // Восстанавливаем prevTitle: добавляем prevSuffix к каждой части базы,
+        // чтобы получить "Under Deepspace Clear I / Main Story Clear I" из базы
+        // "Under Deepspace Clear / Main Story Clear" и prevSuffix "I"
+        val prevTitle = base.split(" / ").joinToString(" / ") { "$it $prevSuffix" }
+        return achievements.find { it.title == prevTitle }?.isCompleted != true
     }
 
     fun isAfterInChain(current: Achievement, other: Achievement): Boolean {
@@ -88,6 +113,7 @@ fun AchievementsScreen(onBack: () -> Unit) {
         val (otherBase, otherSuffix) = extractBaseAndSuffix(other.title)
 
         if (currentSuffix == null || otherSuffix == null) return false
+        // Сравниваем базы: у обоих это title без последнего слова (суффикса)
         if (currentBase != otherBase) return false
 
         val order = listOf("I", "II", "III", "IV", "V", "VI", "VII", "VIII", "IX", "X")
@@ -97,30 +123,17 @@ fun AchievementsScreen(onBack: () -> Unit) {
         return otherIdx > currentIdx
     }
 
-    val totalDiamonds = achievements.sumOf { ach ->
-        val patterns = listOf(
-            "Diamond\\|(\\d+)".toRegex(), "Diamond x(\\d+)".toRegex(),
-            "Diamond (\\d+)".toRegex(), "Diamonds x(\\d+)".toRegex(), "Diamond:(\\d+)".toRegex()
-        )
-        patterns.firstNotNullOfOrNull { regex -> regex.find(ach.reward)?.groupValues?.get(1)?.toIntOrNull() } ?: 0
+    fun diamondSum(list: List<Achievement>) = list.sumOf { ach ->
+        ach.rewards.filter { it.name == "Diamond" }.sumOf { it.amount.toIntOrNull() ?: 0 }
     }
-    val earnedDiamonds = achievements.filter { it.isCompleted }.sumOf { ach ->
-        val patterns = listOf(
-            "Diamond\\|(\\d+)".toRegex(), "Diamond x(\\d+)".toRegex(),
-            "Diamond (\\d+)".toRegex(), "Diamonds x(\\d+)".toRegex(), "Diamond:(\\d+)".toRegex()
-        )
-        patterns.firstNotNullOfOrNull { regex -> regex.find(ach.reward)?.groupValues?.get(1)?.toIntOrNull() } ?: 0
-    }
+    val totalDiamonds = diamondSum(achievements)
+    val earnedDiamonds = diamondSum(achievements.filter { it.isCompleted })
 
-    val categories = listOf("Все") + achievements.flatMap { ach ->
-        if (ach.category == "Hidden" && !ach.hiddenCategory.isNullOrEmpty()) listOf(ach.hiddenCategory)
-        else listOf(ach.category)
-    }.distinct()
+    val categories = listOf("Все") + achievements.map { it.category }.distinct()
 
     val filtered = achievements.filter {
-        val categoryMatch = selectedCategory == "Все" || it.category == selectedCategory ||
-                (it.category == "Hidden" && it.hiddenCategory == selectedCategory)
-        categoryMatch && (searchQuery.isEmpty() || it.title.contains(searchQuery, ignoreCase = true) || it.description.contains(searchQuery, ignoreCase = true))
+        (selectedCategory == "Все" || it.category == selectedCategory) &&
+                (searchQuery.isEmpty() || it.title.contains(searchQuery, ignoreCase = true) || it.description.contains(searchQuery, ignoreCase = true))
     }
 
     fun countForCategory(cat: String): String {
@@ -128,9 +141,7 @@ fun AchievementsScreen(onBack: () -> Unit) {
             val done = achievements.count { it.isCompleted }
             return "$done / ${achievements.size}"
         }
-        val inCategory = achievements.filter {
-            it.category == cat || (it.category == "Hidden" && it.hiddenCategory == cat)
-        }
+        val inCategory = achievements.filter { it.category == cat }
         val done = inCategory.count { it.isCompleted }
         return "$done / ${inCategory.size}"
     }
@@ -157,7 +168,7 @@ fun AchievementsScreen(onBack: () -> Unit) {
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     AsyncImage(
-                        model = "file:///android_asset/icons/Diamond_icon.png",
+                        model = AppModule.iconRepository.iconUrl("diamond"),
                         contentDescription = null,
                         imageLoader = imageLoader,
                         modifier = Modifier.size(28.dp)
@@ -212,17 +223,17 @@ fun AchievementsScreen(onBack: () -> Unit) {
                         ) {
                             Column(modifier = Modifier.weight(1f)) {
                                 Text(achievement.title, style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.Bold)
-                                if (achievement.category == "Hidden") {
-                                    Text("hidden", style = MaterialTheme.typography.labelSmall, color = Color.Gray)
+                                if (achievement.hidden) {
+                                    Text("hidden", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                                 }
                                 Text(achievement.description, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                                if (achievement.reward.isNotEmpty()) {
+                                if (achievement.rewards.isNotEmpty()) {
                                     HorizontalDivider(
                                         modifier = Modifier.padding(vertical = 4.dp),
                                         thickness = 1.dp,
                                         color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.3f)
                                     )
-                                    RewardRow(achievement.reward, imageLoader)
+                                    RewardRow(achievement.rewards, imageLoader)
                                 }
                             }
                             Checkbox(
@@ -232,13 +243,23 @@ fun AchievementsScreen(onBack: () -> Unit) {
                                         if (a.id == achievement.id) {
                                             a.copy(isCompleted = checked)
                                         } else if (!checked && isAfterInChain(achievement, a)) {
-                                            // Если снимаем галочку — сбрасываем все последующие
                                             a.copy(isCompleted = false)
                                         } else {
                                             a
                                         }
                                     }
                                     achievements = updated
+                                    scope.launch {
+                                        AppModule.achievementRepository.updateCompleted(achievement.id, checked)
+                                        // Если снимаем галочку — сбрасываем все последующие в БД
+                                        if (!checked) {
+                                            updated.forEach { a ->
+                                                if (isAfterInChain(achievement, a) && a.isCompleted != (achievements.find { it.id == a.id }?.isCompleted ?: false)) {
+                                                    AppModule.achievementRepository.updateCompleted(a.id, false)
+                                                }
+                                            }
+                                        }
+                                    }
                                 },
                                 enabled = !locked
                             )
@@ -251,37 +272,26 @@ fun AchievementsScreen(onBack: () -> Unit) {
 }
 
 @Composable
-fun RewardRow(reward: String, imageLoader: coil.ImageLoader) {
-    val parts = reward.split(", ").filter { it.isNotEmpty() }
+fun RewardRow(rewards: List<RewardDto>, imageLoader: coil.ImageLoader) {
     Row(
         horizontalArrangement = Arrangement.spacedBy(8.dp),
         verticalAlignment = Alignment.CenterVertically
     ) {
-        parts.forEach { part ->
-            when {
-                part.startsWith("Diamond") -> {
-                    val amount = part.replace(Regex("Diamond[|x: ]*"), "").trim().toIntOrNull() ?: 1
+        rewards.forEach { reward ->
+            when (reward.name) {
+                "Diamond" -> {
                     AsyncImage(
-                        model = "file:///android_asset/icons/Diamond_icon.png",
+                        model = AppModule.iconRepository.iconUrl("diamond"),
                         contentDescription = null,
                         imageLoader = imageLoader,
                         modifier = Modifier.size(16.dp)
                     )
-                    Text("x$amount", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurface)
-                }
-                part.startsWith("Title") -> {
-                    val titleName = part.replace(Regex("Title[:| ]*"), "").trim()
-                    AsyncImage(
-                        model = "file:///android_asset/icons/Title_icon.png",
-                        contentDescription = null,
-                        imageLoader = imageLoader,
-                        modifier = Modifier.size(16.dp)
-                    )
-                    Text("Title: $titleName", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurface)
+                    Text("x${reward.amount}", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurface)
                 }
                 else -> {
-                    val cleaned = part.replace("|", " x")
-                    Text(cleaned, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurface)
+                    // У наград-званий/рамок/эффектов тип уже вписан в name,
+                    // напр. "Invincible (Prefix)" -- показываем как есть
+                    Text("${reward.name} x${reward.amount}", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurface)
                 }
             }
         }

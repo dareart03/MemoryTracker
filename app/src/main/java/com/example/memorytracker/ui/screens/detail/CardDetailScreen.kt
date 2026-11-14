@@ -65,8 +65,6 @@ fun CardDetailScreen(
                 mems.any { it.equals(mem.name, ignoreCase = true) }
             }
             val emoji = AppModule.memoryRepository.getEmojiForCharacter(mem.featuredCharacter)
-            val portraitFilename = mem.iconArt.replace(" icon.png", "_portrait.png").replace(" ", "_")
-            println("PORTRAIT: file:///android_asset/icons/portraits/$portraitFilename")
 
             Column(
                 modifier = Modifier
@@ -83,7 +81,7 @@ fun CardDetailScreen(
                     colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant)
                 ) {
                     SubcomposeAsyncImage(
-                        model = "file:///android_asset/icons/portraits/$portraitFilename",
+                        model = "file://${context.filesDir}/icons/portraits/${mem.portraitArt}",
                         contentDescription = mem.name,
                         imageLoader = imageLoader,
                         modifier = Modifier
@@ -111,21 +109,21 @@ fun CardDetailScreen(
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     SubcomposeAsyncImage(
-                        model = "file:///android_asset/icons/${mem.stellactrumType}_icon.png",
+                        model = AppModule.iconRepository.iconUrl("stellactrum_${mem.stellactrumType.lowercase()}"),
                         contentDescription = null,
                         imageLoader = imageLoader,
                         modifier = Modifier.size(24.dp),
                         error = { Text("●") }
                     )
                     SubcomposeAsyncImage(
-                        model = "file:///android_asset/icons/${mem.rarity}_star.png",
+                        model = AppModule.iconRepository.iconUrl("rarity_${mem.rarity}"),
                         contentDescription = "${mem.rarity}★",
                         imageLoader = imageLoader,
                         modifier = Modifier.size(64.dp),
                         error = { Text("★") }
                     )
                     SubcomposeAsyncImage(
-                        model = "file:///android_asset/icons/${mem.slotType}_icon.png",
+                        model = AppModule.iconRepository.iconUrl("position_${mem.slotType.lowercase()}"),
                         contentDescription = null,
                         imageLoader = imageLoader,
                         modifier = Modifier.size(24.dp),
