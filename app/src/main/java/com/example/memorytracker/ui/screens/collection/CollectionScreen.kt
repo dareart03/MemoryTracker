@@ -6,6 +6,7 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.grid.GridCells
+import androidx.compose.foundation.lazy.grid.GridItemSpan
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.items
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -17,18 +18,19 @@ import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import coil.compose.AsyncImage
-import coil.compose.SubcomposeAsyncImage
+import androidx.compose.ui.unit.sp
 import com.example.memorytracker.AppModule
 import com.example.memorytracker.data.local.entity.MemoryEntity
 import com.example.memorytracker.data.repository.MemoryRepository
 import com.example.memorytracker.util.createImageLoader
+import com.example.memorytracker.util.IconWithFallback
+import com.example.memorytracker.util.MemoryImageWithFallback
 import androidx.compose.ui.platform.LocalConfiguration
 
 fun Color.isDark(): Boolean {
@@ -54,8 +56,11 @@ fun CollectionScreen(
     val context = LocalContext.current
     val imageLoader = remember { createImageLoader(context) }
 
-    LaunchedEffect(Unit) {
-        // Данные уже синхронизированы с API в MainActivity при запуске
+    // Перечитываем базу после каждого этапа синхронизации с API:
+    // при первом запуске экран может открыться раньше, чем данные
+    // догрузятся (пользователь отказался от картинок и пошёл смотреть)
+    val syncVersion = AppModule.apiSyncVersion.intValue
+    LaunchedEffect(syncVersion) {
         memories = repository.getAllFromDatabase()
     }
 
@@ -87,7 +92,16 @@ fun CollectionScreen(
                     ("Все" in selectedStellactrums || memory.stellactrumType in selectedStellactrums) &&
                     (showOwned == "Все" || (showOwned == "Полученные" && memory.isOwned == 1) || (showOwned == "Неполученные" && memory.isOwned == 0))
         }
-        .sortedByDescending { it.releaseDate.ifBlank { "9999-99-99 99:99:99" } }
+        // По дню релиза, новые первыми. Время суток из API не учитываем:
+        // у карт одного дня релиза оно разное (05:00/09:00/12:00), иначе
+        // старые 3★ с временем 12:00 сортировались бы выше 5★ того же дня.
+        // При одинаковом дне -- сначала 5★, затем 4★, затем 3★, потом
+        // по имени (порядок одинаков между запусками)
+        .sortedWith(
+            compareByDescending<MemoryEntity> { it.releaseDate.take(10).ifBlank { "9999-99-99" } }
+                .thenByDescending { it.rarity.toIntOrNull() ?: 0 }
+                .thenBy { it.name }
+        )
 
     Scaffold(
         topBar = {
@@ -133,11 +147,11 @@ fun CollectionScreen(
                                 onClick = { selectedRarities = toggleFilter(selectedRarities, rarity, "Все") },
                                 label = {
                                     if (rarity == "Все") Text("Все")
-                                    else AsyncImage(
-                                        model = AppModule.iconRepository.iconUrl("rarity_${rarity}"),
-                                        contentDescription = "${rarity}★",
-                                        imageLoader = imageLoader,
-                                        modifier = Modifier.size(24.dp)
+                                    else IconWithFallback(
+                                        "rarity_${rarity}",
+                                        imageLoader,
+                                        Modifier.size(24.dp),
+                                        contentDescription = "${rarity}★"
                                     )
                                 },
                                 modifier = Modifier.padding(horizontal = 4.dp)
@@ -157,11 +171,11 @@ fun CollectionScreen(
                                 label = {
                                     if (stella == "Все") Text("Все")
                                     else Row(verticalAlignment = Alignment.CenterVertically) {
-                                        AsyncImage(
-                                            model = AppModule.iconRepository.iconUrl("stellactrum_${stella.lowercase()}"),
-                                            contentDescription = stella,
-                                            imageLoader = imageLoader,
-                                            modifier = Modifier.size(16.dp)
+                                        IconWithFallback(
+                                            "stellactrum_${stella.lowercase()}",
+                                            imageLoader,
+                                            Modifier.size(16.dp),
+                                            contentDescription = stella
                                         )
                                         Spacer(Modifier.width(4.dp))
                                         Text(stella)
@@ -184,11 +198,11 @@ fun CollectionScreen(
                                 label = {
                                     if (slot == "Все") Text("Все")
                                     else Row(verticalAlignment = Alignment.CenterVertically) {
-                                        AsyncImage(
-                                            model = AppModule.iconRepository.iconUrl("position_${slot.lowercase()}"),
-                                            contentDescription = slot,
-                                            imageLoader = imageLoader,
-                                            modifier = Modifier.size(16.dp)
+                                        IconWithFallback(
+                                            "position_${slot.lowercase()}",
+                                            imageLoader,
+                                            Modifier.size(16.dp),
+                                            contentDescription = slot
                                         )
                                         Spacer(Modifier.width(4.dp))
                                         Text(slot)
@@ -216,9 +230,10 @@ fun CollectionScreen(
                 }
             }
 
+            // Столбцы под ширину экрана: подстраивается под любую ориентацию,
+            // но всегда минимум 3
             val screenWidth = LocalConfiguration.current.screenWidthDp
-            val minCardWidthDp = 120f
-            val columns = (screenWidth / minCardWidthDp).toInt().coerceIn(2, 8)
+            val columns = (screenWidth / 115).coerceAtLeast(3)
 
             LazyVerticalGrid(
                 columns = GridCells.Fixed(columns),
@@ -227,7 +242,24 @@ fun CollectionScreen(
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
                 verticalArrangement = Arrangement.spacedBy(8.dp)
             ) {
-                items(filtered) { memory ->
+                if (filtered.isEmpty()) {
+                    // пусто либо потому что данные ещё грузятся/не
+                    // загрузились (первый запуск без сети), либо по вине
+                    // фильтров -- различаем и подсказываем
+                    item(span = { GridItemSpan(maxLineSpan) }) {
+                        Text(
+                            text = if (memories.isEmpty()) {
+                                "Загрузка данных с сервера...\n\nЕсли экран долго пустой -- проверьте подключение к интернету и перезапустите приложение."
+                            } else {
+                                "Ничего не найдено по заданным фильтрам"
+                            },
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            textAlign = TextAlign.Center,
+                            modifier = Modifier.fillMaxWidth().padding(32.dp)
+                        )
+                    }
+                } else items(filtered) { memory ->
                     val isOwned = memory.isOwned == 1
                     val emoji = AppModule.memoryRepository.getEmojiForCharacter(memory.featuredCharacter)
 
@@ -247,39 +279,17 @@ fun CollectionScreen(
                                 modifier = Modifier.align(Alignment.TopCenter),
                                 horizontalAlignment = Alignment.CenterHorizontally
                             ) {
-                                Spacer(modifier = Modifier.height(8.dp))
-
-                                SubcomposeAsyncImage(
+                                MemoryImageWithFallback(
                                     model = "file://${context.filesDir}/icons/cards/${memory.iconArt}",
-                                    contentDescription = memory.name,
+                                    emoji = emoji,
                                     imageLoader = imageLoader,
                                     modifier = Modifier
-                                        .fillMaxWidth(0.85f)
-                                        .aspectRatio(1f)
-                                        .clip(RoundedCornerShape(8.dp)),
-                                    contentScale = ContentScale.Fit,
-                                    loading = {
-                                        Box(
-                                            contentAlignment = Alignment.Center,
-                                            modifier = Modifier.fillMaxSize()
-                                        ) {
-                                            Text(
-                                                emoji,
-                                                style = MaterialTheme.typography.headlineLarge
-                                            )
-                                        }
-                                    },
-                                    error = {
-                                        Box(
-                                            contentAlignment = Alignment.Center,
-                                            modifier = Modifier.fillMaxSize()
-                                        ) {
-                                            Text(
-                                                emoji,
-                                                style = MaterialTheme.typography.headlineLarge
-                                            )
-                                        }
-                                    }
+                                        .fillMaxWidth()
+                                        .aspectRatio(1f),
+                                    shape = RoundedCornerShape(12.dp),
+                                    contentScale = ContentScale.Crop,
+                                    emojiFontSize = 32.sp,
+                                    contentDescription = memory.name
                                 )
                             }
 
@@ -288,23 +298,20 @@ fun CollectionScreen(
                                 verticalAlignment = Alignment.CenterVertically,
                                 modifier = Modifier.align(Alignment.BottomCenter).padding(bottom = 20.dp)
                             ) {
-                                AsyncImage(
-                                    model = AppModule.iconRepository.iconUrl("stellactrum_${memory.stellactrumType.lowercase()}"),
-                                    contentDescription = null,
-                                    imageLoader = imageLoader,
-                                    modifier = Modifier.size(16.dp)
+                                IconWithFallback(
+                                    "stellactrum_${memory.stellactrumType.lowercase()}",
+                                    imageLoader,
+                                    Modifier.size(16.dp)
                                 )
-                                AsyncImage(
-                                    model = AppModule.iconRepository.iconUrl("rarity_${memory.rarity}"),
-                                    contentDescription = null,
-                                    imageLoader = imageLoader,
-                                    modifier = Modifier.size(48.dp)
+                                IconWithFallback(
+                                    "rarity_${memory.rarity}",
+                                    imageLoader,
+                                    Modifier.size(48.dp)
                                 )
-                                AsyncImage(
-                                    model = AppModule.iconRepository.iconUrl("position_${memory.slotType.lowercase()}"),
-                                    contentDescription = null,
-                                    imageLoader = imageLoader,
-                                    modifier = Modifier.size(16.dp)
+                                IconWithFallback(
+                                    "position_${memory.slotType.lowercase()}",
+                                    imageLoader,
+                                    Modifier.size(16.dp)
                                 )
                             }
 
