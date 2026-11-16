@@ -52,6 +52,10 @@ object AppModule {
      */
     val apiSyncVersion = mutableIntStateOf(0)
 
+    /** Размер images.zip в МБ для текста в диалогах; null -- не узнали. */
+    suspend fun fetchImagesSizeMb(): Int? =
+        runCatching { api.fetchImagesZipSizeBytes()?.let { (it / 1_000_000).toInt() } }.getOrNull()
+
     fun init(context: Context) {
         database = AppDatabase.getDatabase(context)
 

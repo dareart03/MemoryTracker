@@ -66,6 +66,25 @@ class LadsDataSource(context: Context) {
         }
     }
 
+    /** Реальный размер images.zip в байтах (для честного текста в диалоге
+     * загрузки); null -- если не удалось узнать. */
+    suspend fun fetchImagesZipSizeBytes(): Long? = withContext(Dispatchers.IO) {
+        try {
+            val request = Request.Builder()
+                .url("$BASE_URL/images.zip")
+                .head()
+                .header("User-Agent", "MemoryTracker/1.0")
+                .build()
+            client.newCall(request).execute().use { response ->
+                if (response.isSuccessful) {
+                    response.body?.contentLength()?.takeIf { it > 0 }
+                } else null
+            }
+        } catch (e: IOException) {
+            null
+        }
+    }
+
     private suspend fun <T> fetch(path: String, cacheName: String, type: java.lang.reflect.Type): T =
         withContext(Dispatchers.IO) {
             val body = try {

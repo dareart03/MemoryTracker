@@ -8,11 +8,11 @@ import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
-import androidx.compose.runtime.Composable
+import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
+import com.example.memorytracker.AppModule
 import com.example.memorytracker.data.repository.DownloadProgress
-import com.example.memorytracker.data.repository.IMAGES_APPROX_SIZE_MB
 
 /**
  * Диалог первого запуска: предлагает загрузить картинки карт (cards + portraits).
@@ -30,16 +30,22 @@ fun ImagesOnboardingDialog(
     onSkipClick: () -> Unit,
     onDismissAfterDone: () -> Unit
 ) {
+    // Реальный размер архива с API -- показываем честное число, а не
+    // закладку из кода; если не узнали (нет сети), текст без числа
+    var imagesSizeMb by remember { mutableStateOf<Int?>(null) }
+    LaunchedEffect(Unit) { imagesSizeMb = AppModule.fetchImagesSizeMb() }
+
     when (downloadProgress) {
         null -> {
             // Начальное состояние -- предлагаем выбор
+            val sizeInfo = imagesSizeMb?.let { "Картинки карт займут примерно $it МБ на устройстве и не входят в установку приложения, чтобы её не раздувать." }
+                ?: "Картинки карт не входят в установку приложения, чтобы её не раздувать."
             AlertDialog(
                 onDismissRequest = { /* нельзя закрыть тапом снаружи -- нужен явный выбор */ },
                 title = { Text("Загрузить картинки карт?") },
                 text = {
                     Text(
-                        "Картинки карт занимают примерно $IMAGES_APPROX_SIZE_MB МБ и не входят " +
-                            "в установку приложения, чтобы её не раздувать.\n\n" +
+                        "$sizeInfo\n\n" +
                             "Если не загружать сейчас, вместо картинок карт будут показываться " +
                             "эмодзи персонажей. Загрузить картинки можно в любой момент позже " +
                             "в Настройках."

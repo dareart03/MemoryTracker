@@ -27,11 +27,6 @@ import java.util.zip.ZipInputStream
  */
 const val IMAGES_DOWNLOAD_URL = "https://dareart03.github.io/lads-data/images.zip"
 
-// Примерный размер архива в МБ для показа в диалоге ДО начала скачивания
-// (точный размер неизвестен заранее без отдельного запроса, поэтому это
-// статичное число; сверяй с images_meta.json в репозитории lads-data)
-const val IMAGES_APPROX_SIZE_MB = 25
-
 sealed class DownloadProgress {
     data class Downloading(val bytesDownloaded: Long, val totalBytes: Long) : DownloadProgress()
     object Extracting : DownloadProgress()

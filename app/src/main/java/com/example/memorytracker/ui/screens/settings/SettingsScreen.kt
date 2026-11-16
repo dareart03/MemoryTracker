@@ -11,7 +11,6 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
 import com.example.memorytracker.AppModule
 import com.example.memorytracker.data.repository.DownloadProgress
-import com.example.memorytracker.data.repository.IMAGES_APPROX_SIZE_MB
 import kotlinx.coroutines.launch
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -30,6 +29,9 @@ fun SettingsScreen(
         .collectAsState(initial = false)
     var downloadProgress by remember { mutableStateOf<DownloadProgress?>(null) }
     var showDeleteConfirmation by remember { mutableStateOf(false) }
+    // реальный размер архива с API (показываем честное число, не закладку)
+    var imagesSizeMb by remember { mutableStateOf<Int?>(null) }
+    LaunchedEffect(Unit) { imagesSizeMb = AppModule.fetchImagesSizeMb() }
 
     Scaffold(
         topBar = {
@@ -117,7 +119,8 @@ fun SettingsScreen(
                         if (imagesDownloaded) {
                             "Картинки загружены"
                         } else {
-                            "Картинки не загружены, показываются эмодзи (~$IMAGES_APPROX_SIZE_MB МБ)"
+                            imagesSizeMb?.let { "Картинки не загружены, показываются эмодзи (~$it МБ)" }
+                                ?: "Картинки не загружены, показываются эмодзи"
                         },
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
