@@ -26,11 +26,14 @@ class MemoryRepository(
      */
     suspend fun syncWithApi() {
         val dtos = api.fetchMemories()
-        val existingByName = dao.getAll().associateBy { it.name }
+        // Сопоставляем без учёта регистра: на вики названия иногда
+        // меняют капитализацию ("Sylus: Shoo-in" -> "Sylus: Shoo-In"),
+        // и это та же карта с сохранённым прогрессом, а не новая.
+        val existingByName = dao.getAll().associateBy { it.name.lowercase() }
 
         val merged = dtos.map { dto ->
             val fresh = dto.toEntity()
-            val existing = existingByName[fresh.name]
+            val existing = existingByName[fresh.name.lowercase()]
             if (existing != null) {
                 fresh.copy(isOwned = existing.isOwned, currentRank = existing.currentRank)
             } else {
@@ -39,12 +42,30 @@ class MemoryRepository(
         }
 
         println("MEMORIES: Загружено ${merged.size} карточек из API")
-        val newCards = merged.filter { it.name !in existingByName.keys }
+        val newCards = merged.filter { it.name.lowercase() !in existingByName.keys }
         if (newCards.isNotEmpty()) {
             println("MEMORIES: Новых карточек: ${newCards.size}")
             newCards.forEach { println("  + ${it.name}") }
         }
 
+        // Удаляем карты, которых больше нет в API, и старые строки карты,
+        // у которой сменился pageName (переименование страницы на вики,
+        // включая смену регистра): иначе остаются призрачные дубликаты.
+        // Пометки владения при этом не теряются -- они перенесены выше.
+        val freshNames = merged.map { it.name.lowercase() }.toSet()
+        val freshPageNames = merged.map { it.pageName }.toSet()
+        existingByName.values
+            .filter { it.name.lowercase() !in freshNames || it.pageName !in freshPageNames }
+            .forEach {
+                dao.delete(it)
+                println("MEMORIES: Удалена исчезнувшая из API карточка: ${it.name}")
+            }
+
+        // Обновляем существующие строки по PK и добавляем новые. Нельзя
+        // REPLACE-вставкой по всему списку: она удаляет+вставляет каждую
+        // строку, и каскадный внешний ключ upgrade_plan -> memory стирает
+        // планы прокачки при каждом запуске приложения.
+        dao.updateAll(merged)
         dao.insertAll(merged)
     }
 

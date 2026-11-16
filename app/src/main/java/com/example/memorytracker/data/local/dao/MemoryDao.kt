@@ -1,6 +1,7 @@
 package com.example.memorytracker.data.local.dao
 
 import androidx.room.Dao
+import androidx.room.Delete
 import androidx.room.Insert
 import androidx.room.OnConflictStrategy
 import androidx.room.Query
@@ -10,7 +11,11 @@ import com.example.memorytracker.data.local.entity.MemoryEntity
 @Dao
 interface MemoryDao {
 
-    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    // IGNORE, а не REPLACE: INSERT OR REPLACE удаляет старую строку
+    // памяти и из-за onDelete = CASCADE у upgrade_plan заодно стирает
+    // планы прокачки этой карты. Синхронизация обновляет существующие
+    // строки через @Update и добавляет новые через этот IGNORE-вызов.
+    @Insert(onConflict = OnConflictStrategy.IGNORE)
     suspend fun insertAll(memories: List<MemoryEntity>)
 
     @Insert(onConflict = OnConflictStrategy.REPLACE)
@@ -18,6 +23,12 @@ interface MemoryDao {
 
     @Update
     suspend fun update(memory: MemoryEntity)
+
+    @Update
+    suspend fun updateAll(memories: List<MemoryEntity>)
+
+    @Delete
+    suspend fun delete(memory: MemoryEntity)
 
     @Query("SELECT * FROM memory")
     suspend fun getAll(): List<MemoryEntity>
