@@ -42,23 +42,28 @@ class MainActivity : ComponentActivity() {
                     // Синхронизация базы с data API при каждом запуске.
                     // Пользовательский прогресс (владение картами, ранги,
                     // выполненные достижения) в репозиториях сохраняется.
-                    // Без сети берётся последний закэшированный ответ API;
-                    // если кэша ещё нет (первый запуск оффлайн) -- остаются
-                    // старые данные базы, приложение просто покажет пустые
-                    // списки до первой удачной синхронизации.
-                    // Иконки и таблица затрат на прокачку -- маленькие и
-                    // нужны почти каждому экрану, поэтому первыми.
-                    runCatching { AppModule.iconRepository.syncIcons() }
-                        .onFailure { println("SYNC: иконки недоступны (${it.message})") }
-                    runCatching { AppModule.upgradeRepository.refreshCosts() }
-                        .onFailure { println("SYNC: затраты на прокачку недоступны (${it.message})") }
-
+                    //
+                    // Порядок важен: сначала лёгкие данные для экранов
+                    // (памяти, баннеры, достижения) -- экраны подхватят их
+                    // через apiSyncVersion, даже если открылись раньше конца
+                    // синхронизации. Иконки (~58 файлов) качаются в конце,
+                    // они заметно дольше; без сети всё берётся из кэша,
+                    // а если кэша ещё нет -- база остаётся пустой и экраны
+                    // показывают подсказку про интернет.
                     runCatching { AppModule.bannerRepository.syncWithApi() }
+                        .onSuccess { AppModule.apiSyncVersion.intValue++ }
                         .onFailure { println("SYNC: баннеры недоступны (${it.message})") }
                     runCatching { AppModule.memoryRepository.syncWithApi() }
+                        .onSuccess { AppModule.apiSyncVersion.intValue++ }
                         .onFailure { println("SYNC: памяти недоступны (${it.message})") }
                     runCatching { AppModule.achievementRepository.syncWithApi() }
+                        .onSuccess { AppModule.apiSyncVersion.intValue++ }
                         .onFailure { println("SYNC: достижения недоступны (${it.message})") }
+                    runCatching { AppModule.upgradeRepository.refreshCosts() }
+                        .onFailure { println("SYNC: затраты на прокачку недоступны (${it.message})") }
+                    runCatching { AppModule.iconRepository.syncIcons() }
+                        .onSuccess { AppModule.apiSyncVersion.intValue++ }
+                        .onFailure { println("SYNC: иконки недоступны (${it.message})") }
                 }
 
                 val firstLaunchHandled by AppModule.imagesPreferences.firstLaunchHandledFlow

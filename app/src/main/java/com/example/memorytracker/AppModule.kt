@@ -1,6 +1,7 @@
 package com.example.memorytracker
 
 import android.content.Context
+import androidx.compose.runtime.mutableIntStateOf
 import com.example.memorytracker.data.local.database.AppDatabase
 import com.example.memorytracker.data.remote.api.LadsDataSource
 import com.example.memorytracker.data.repository.BannerRepository
@@ -41,6 +42,15 @@ object AppModule {
         private set
     lateinit var iconRepository: IconRepository
         private set
+
+    /**
+     * Счётчик этапов синхронизации с API. Экраны читают его в composition
+     * и перечитывают базу, когда синхронизация догоняет UI (иначе при
+     * первом запуске экраны оставались бы пустыми, если открылись раньше
+     * конца загрузки данных). IconWithFallback по изменению перезапускает
+     * запросы недозагруженных иконок.
+     */
+    val apiSyncVersion = mutableIntStateOf(0)
 
     fun init(context: Context) {
         database = AppDatabase.getDatabase(context)
