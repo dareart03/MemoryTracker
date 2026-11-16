@@ -325,7 +325,7 @@ fun UpgradeScreen(
                 plans.mapNotNull { p -> allMemories.find { it.pageName == p.memoryPageName }?.let { Triple(it, p.fromLevel, p.toLevel) } }.forEach { (mem, from, to) ->
                     val costs = upgradeRepository.calculateCosts(mem.rarity, from, to); val stella = mem.stellactrumType; val cur = summaryByColor[stella] ?: CrystalOwned()
                     summaryByColor[stella] = CrystalOwned(cur.n + costs.sumOf { it.n.toLong() }, cur.r + costs.sumOf { it.r.toLong() }, cur.sr + costs.sumOf { it.sr.toLong() }, cur.gold + costs.sumOf { it.gold.toLong() })
-                    totalExp += costs.sumOf { it.exp }
+                    totalExp += upgradeRepository.calculateExp(mem.rarity, from, to)
                     costs.mapNotNull { it.heart }.forEach { h -> heartsNeeded[h] = (heartsNeeded[h] ?: 0) + 1 }
                 }
                 Column(Modifier.fillMaxSize().padding(padding).verticalScroll(rememberScrollState()).padding(16.dp)) {
@@ -478,7 +478,7 @@ fun UpgradeScreen(
         val costs = upgradeRepository.calculateCosts(mem.rarity, fromLevel, toLevel)
         val costsState = costsVersion // перечитываем таблицу после её загрузки из API
         val tN = costs.sumOf { it.n.toLong() }; val tR = costs.sumOf { it.r.toLong() }; val tSR = costs.sumOf { it.sr.toLong() }; val tG = costs.sumOf { it.gold.toLong() }
-        val tExp = costs.sumOf { it.exp }
+        val tExp = upgradeRepository.calculateExp(mem.rarity, fromLevel, toLevel)
         val awakeningHeart = costs.mapNotNull { it.heart }.firstOrNull()
         val oNI = ownedN.toLongOrNull() ?: 0; val oRI = ownedR.toLongOrNull() ?: 0; val oSRI = ownedSR.toLongOrNull() ?: 0; val oGI = ownedGold.toLongOrNull() ?: 0
         val oExp = BottlesOwned(

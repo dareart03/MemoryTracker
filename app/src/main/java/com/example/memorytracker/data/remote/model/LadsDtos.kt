@@ -53,9 +53,19 @@ data class RewardDto(
     @SerializedName("rarity") val rarity: String = ""
 )
 
-// Затраты на прокачку памяти по редкостям: по строке на десятку уровней,
-// уровни 1-based ("from": 1, "to": 10). exp -- опыт за прохождение
-// интервала, heart -- редкость Awakening Heart для пробуждения на 80.
+// Затраты на прокачку памяти по редкостям. expPerLevel -- опыт за каждый
+// переход на новый уровень (индекс 0 = подъём с 1-го на 2-й, всего 79
+// значений для уровней 1..80). brackets -- оплата за десятку уровней
+// (золото/кристаллы в конце интервала, heart для пробуждения на 80),
+// уровни в них 1-based ("from": 1, "to": 10).
+data class UpgradeCostsRarityDto(
+    @SerializedName("expPerLevel") val expPerLevel: List<Int> = emptyList(),
+    @SerializedName("brackets") val brackets: List<UpgradeCostDto> = emptyList()
+)
+
+// Одна строка-десятка затрат. Уровни 1-based ("from": 1, "to": 10).
+// exp -- суммарный опыт за прохождение интервала, heart -- редкость
+// Awakening Heart для пробуждения на 80.
 data class UpgradeCostDto(
     @SerializedName("from") val from: Int,
     @SerializedName("to") val to: Int,

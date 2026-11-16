@@ -4,7 +4,7 @@ import android.content.Context
 import com.example.memorytracker.data.remote.model.AchievementDto
 import com.example.memorytracker.data.remote.model.BannerDto
 import com.example.memorytracker.data.remote.model.MemoryDto
-import com.example.memorytracker.data.remote.model.UpgradeCostDto
+import com.example.memorytracker.data.remote.model.UpgradeCostsRarityDto
 import com.google.gson.Gson
 import com.google.gson.reflect.TypeToken
 import kotlinx.coroutines.Dispatchers
@@ -45,8 +45,8 @@ class LadsDataSource(context: Context) {
     suspend fun fetchAchievements(): List<AchievementDto> =
         fetch("data/achievements.json", "achievements.json", object : TypeToken<List<AchievementDto>>() {}.type)
 
-    suspend fun fetchUpgradeCosts(): Map<String, List<UpgradeCostDto>> =
-        fetch("data/upgrade_costs.json", "upgrade_costs.json", object : TypeToken<Map<String, List<UpgradeCostDto>>>() {}.type)
+    suspend fun fetchUpgradeCosts(): Map<String, UpgradeCostsRarityDto> =
+        fetch("data/upgrade_costs.json", "upgrade_costs.json", object : TypeToken<Map<String, UpgradeCostsRarityDto>>() {}.type)
 
     suspend fun fetchIconsManifest(): Map<String, String> =
         fetch("data/icons.json", "icons.json", object : TypeToken<Map<String, String>>() {}.type)
