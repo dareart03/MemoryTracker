@@ -9,18 +9,19 @@ import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clip
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
-import coil.compose.SubcomposeAsyncImage
+import androidx.compose.ui.unit.sp
 import com.example.memorytracker.AppModule
 import com.example.memorytracker.data.local.entity.BannerEntity
 import com.example.memorytracker.data.local.entity.MemoryEntity
 import com.example.memorytracker.data.repository.BannerRepository
 import com.example.memorytracker.data.repository.MemoryRepository
 import com.example.memorytracker.util.createImageLoader
+import com.example.memorytracker.util.IconWithFallback
+import com.example.memorytracker.util.MemoryImageWithFallback
 import kotlinx.coroutines.launch
 import androidx.compose.foundation.shape.RoundedCornerShape
 
@@ -80,24 +81,16 @@ fun CardDetailScreen(
                     shape = RoundedCornerShape(16.dp),
                     colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant)
                 ) {
-                    SubcomposeAsyncImage(
+                    MemoryImageWithFallback(
                         model = "file://${context.filesDir}/icons/portraits/${mem.portraitArt}",
-                        contentDescription = mem.name,
+                        emoji = emoji,
                         imageLoader = imageLoader,
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .clip(RoundedCornerShape(16.dp)),
+                        modifier = Modifier.fillMaxWidth(),
+                        shape = RoundedCornerShape(16.dp),
                         contentScale = ContentScale.FillWidth,
-                        loading = {
-                            Box(contentAlignment = Alignment.Center, modifier = Modifier.fillMaxSize().height(400.dp)) {
-                                Text(emoji, style = MaterialTheme.typography.displayLarge)
-                            }
-                        },
-                        error = {
-                            Box(contentAlignment = Alignment.Center, modifier = Modifier.fillMaxSize().height(400.dp)) {
-                                Text(emoji, style = MaterialTheme.typography.displayLarge)
-                            }
-                        }
+                        emojiFontSize = 57.sp,
+                        contentDescription = mem.name,
+                        placeholderModifier = Modifier.fillMaxWidth().height(400.dp)
                     )
                 }
 
@@ -108,26 +101,21 @@ fun CardDetailScreen(
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
-                    SubcomposeAsyncImage(
-                        model = AppModule.iconRepository.iconUrl("stellactrum_${mem.stellactrumType.lowercase()}"),
-                        contentDescription = null,
-                        imageLoader = imageLoader,
-                        modifier = Modifier.size(24.dp),
-                        error = { Text("●") }
+                    IconWithFallback(
+                        "stellactrum_${mem.stellactrumType.lowercase()}",
+                        imageLoader,
+                        Modifier.size(24.dp)
                     )
-                    SubcomposeAsyncImage(
-                        model = AppModule.iconRepository.iconUrl("rarity_${mem.rarity}"),
-                        contentDescription = "${mem.rarity}★",
-                        imageLoader = imageLoader,
-                        modifier = Modifier.size(64.dp),
-                        error = { Text("★") }
+                    IconWithFallback(
+                        "rarity_${mem.rarity}",
+                        imageLoader,
+                        Modifier.size(64.dp),
+                        contentDescription = "${mem.rarity}★"
                     )
-                    SubcomposeAsyncImage(
-                        model = AppModule.iconRepository.iconUrl("position_${mem.slotType.lowercase()}"),
-                        contentDescription = null,
-                        imageLoader = imageLoader,
-                        modifier = Modifier.size(24.dp),
-                        error = { Text("◉") }
+                    IconWithFallback(
+                        "position_${mem.slotType.lowercase()}",
+                        imageLoader,
+                        Modifier.size(24.dp)
                     )
                 }
 
