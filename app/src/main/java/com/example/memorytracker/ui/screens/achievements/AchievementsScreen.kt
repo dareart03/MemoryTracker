@@ -12,11 +12,12 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
-import coil.compose.AsyncImage
 import com.example.memorytracker.AppModule
 import com.example.memorytracker.data.remote.model.RewardDto
 import com.example.memorytracker.util.createImageLoader
+import com.example.memorytracker.util.IconWithFallback
 import androidx.compose.ui.draw.alpha
 import com.google.gson.Gson
 import com.google.gson.reflect.TypeToken
@@ -46,7 +47,10 @@ fun AchievementsScreen(onBack: () -> Unit) {
     var selectedCategory by remember { mutableStateOf("Все") }
     val gson = remember { Gson() }
 
-    LaunchedEffect(Unit) {
+    // Перечитываем базу после каждого этапа синхронизации с API
+    // (при первом запуске экран может открыться раньше конца загрузки)
+    val syncVersion = AppModule.apiSyncVersion.intValue
+    LaunchedEffect(syncVersion) {
         val entities = AppModule.achievementRepository.getAll()
         val rewardType = object : TypeToken<List<RewardDto>>() {}.type
         achievements = entities.map { entity ->
@@ -123,11 +127,13 @@ fun AchievementsScreen(onBack: () -> Unit) {
         return otherIdx > currentIdx
     }
 
-    fun diamondSum(list: List<Achievement>) = list.sumOf { ach ->
-        ach.rewards.filter { it.name == "Diamond" }.sumOf { it.amount.toIntOrNull() ?: 0 }
+    fun rewardSum(list: List<Achievement>, count: (RewardDto) -> Boolean) = list.sumOf { ach ->
+        ach.rewards.filter(count).sumOf { it.amount.toIntOrNull() ?: 0 }
     }
-    val totalDiamonds = diamondSum(achievements)
-    val earnedDiamonds = diamondSum(achievements.filter { it.isCompleted })
+    val totalDiamonds = rewardSum(achievements) { it.name == "Diamond" }
+    val earnedDiamonds = rewardSum(achievements.filter { it.isCompleted }) { it.name == "Diamond" }
+    val totalMedals = rewardSum(achievements) { isMedalReward(it.name) }
+    val earnedMedals = rewardSum(achievements.filter { it.isCompleted }) { isMedalReward(it.name) }
 
     val categories = listOf("Все") + achievements.map { it.category }.distinct()
 
@@ -167,14 +173,13 @@ fun AchievementsScreen(onBack: () -> Unit) {
                     modifier = Modifier.padding(16.dp),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
-                    AsyncImage(
-                        model = AppModule.iconRepository.iconUrl("diamond"),
-                        contentDescription = null,
-                        imageLoader = imageLoader,
-                        modifier = Modifier.size(28.dp)
-                    )
+                    IconWithFallback("diamond", imageLoader, Modifier.size(28.dp))
                     Spacer(Modifier.width(8.dp))
                     Text("$earnedDiamonds / $totalDiamonds", style = MaterialTheme.typography.titleMedium)
+                    Spacer(Modifier.weight(1f))
+                    IconWithFallback("medal", imageLoader, Modifier.size(28.dp))
+                    Spacer(Modifier.width(8.dp))
+                    Text("$earnedMedals / $totalMedals", style = MaterialTheme.typography.titleMedium)
                 }
             }
 
@@ -210,6 +215,21 @@ fun AchievementsScreen(onBack: () -> Unit) {
                 contentPadding = PaddingValues(16.dp),
                 verticalArrangement = Arrangement.spacedBy(8.dp)
             ) {
+                if (filtered.isEmpty()) {
+                    item {
+                        Text(
+                            text = if (achievements.isEmpty()) {
+                                "Загрузка данных с сервера...\n\nЕсли экран долго пустой -- проверьте подключение к интернету и перезапустите приложение."
+                            } else {
+                                "Ничего не найдено по заданным фильтрам"
+                            },
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            textAlign = TextAlign.Center,
+                            modifier = Modifier.fillMaxWidth().padding(32.dp)
+                        )
+                    }
+                }
                 items(filtered.size) { index ->
                     val achievement = filtered[index]
                     val locked = isLocked(achievement)
@@ -271,28 +291,52 @@ fun AchievementsScreen(onBack: () -> Unit) {
     }
 }
 
+// Награды-звания: их тип вписан в конец имени -- "Invincible (Prefix)",
+// "Wealth (Suffix)", "Moments With You (Sole Title)". Суффикс не показываем,
+// вместо него -- иконка титула.
+private fun isTitleReward(name: String): Boolean =
+    name.endsWith("(Prefix)") || name.endsWith("(Suffix)") || name.endsWith("(Sole Title)")
+
+// Медали: обычная "Medal" и именные "Medal: Cycling Star" и т.п.
+// (одно достижение может давать несколько).
+private fun isMedalReward(name: String): Boolean =
+    name == "Medal" || name.startsWith("Medal:")
+
+// Ключ иконки манифеста data/icons.json для награды; null -- иконки нет,
+// награда показывается текстом. BGM и сундуки приходят как
+// "Cosmic Encounter (BGM Item)" / "Destiny Café: Silver Bay (Chest)" --
+// тип вписан в конец имени, как у званий.
+private fun rewardIconKey(name: String): String? = when {
+    name == "Diamond" -> "diamond"
+    isTitleReward(name) -> "title"
+    isMedalReward(name) -> "medal"
+    name.endsWith("(BGM Item)") || name.endsWith("(BGM)") -> "bgm"
+    name.endsWith("(Chest)") -> "chest"
+    name.startsWith("Decor Set") -> "decor_set"
+    else -> null
+}
+
 @Composable
 fun RewardRow(rewards: List<RewardDto>, imageLoader: coil.ImageLoader) {
-    Row(
-        horizontalArrangement = Arrangement.spacedBy(8.dp),
-        verticalAlignment = Alignment.CenterVertically
-    ) {
+    Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
         rewards.forEach { reward ->
-            when (reward.name) {
-                "Diamond" -> {
-                    AsyncImage(
-                        model = AppModule.iconRepository.iconUrl("diamond"),
-                        contentDescription = null,
-                        imageLoader = imageLoader,
-                        modifier = Modifier.size(16.dp)
-                    )
-                    Text("x${reward.amount}", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurface)
+            val iconKey = rewardIconKey(reward.name)
+            // У наград-типов скрываем служебный суффикс "(BGM Item)" и т.п.
+            // (тип виден по иконке); имена медалей и декор-сетов значимы
+            // целиком, их не обрезаем
+            val displayName = when (iconKey) {
+                "title", "bgm", "chest" -> reward.name.substringBefore(" (")
+                else -> reward.name
+            }
+            Row(
+                horizontalArrangement = Arrangement.spacedBy(4.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                if (iconKey != null) {
+                    IconWithFallback(iconKey, imageLoader, Modifier.size(16.dp))
                 }
-                else -> {
-                    // У наград-званий/рамок/эффектов тип уже вписан в name,
-                    // напр. "Invincible (Prefix)" -- показываем как есть
-                    Text("${reward.name} x${reward.amount}", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurface)
-                }
+                val label = if (iconKey == "diamond") "x${reward.amount}" else "$displayName x${reward.amount}"
+                Text(label, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurface)
             }
         }
     }
