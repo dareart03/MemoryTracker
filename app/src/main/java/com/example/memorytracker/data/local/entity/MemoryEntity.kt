@@ -53,6 +53,12 @@ data class MemoryEntity(
     @ColumnInfo(name = "release_date")
     val releaseDate: String,
 
+    // Страницы-источники карты (баннеры, промисы, ивенты, магазины),
+    // ";;"-разделённый список -- как featuredMemories у BannerEntity.
+    // Приходит из API полем sourcePages.
+    @ColumnInfo(name = "source_pages")
+    val sourcePages: String = "",
+
     @ColumnInfo(name = "is_owned")
     val isOwned: Int = 0,
 

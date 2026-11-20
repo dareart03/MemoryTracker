@@ -42,6 +42,27 @@ interface WishRecordDao {
     @Query("SELECT COUNT(*) FROM wish_record")
     suspend fun getTotalCount(): Int
 
+    // Сводка уже сохранённых круток для count-aware дедупа OCR:
+    // сколько записей лежит в базе по каждому ключу
+    // (баннер, карта, редкость, время).
+    @Query(
+        """
+        SELECT banner_name AS banner, memory_page_name AS page,
+               rarity, pulled_at AS time, COUNT(*) AS count
+        FROM wish_record
+        GROUP BY banner_name, memory_page_name, rarity, pulled_at
+        """
+    )
+    suspend fun getPullCounts(): List<WishCountGroup>
+
     @Query("DELETE FROM wish_record")
     suspend fun deleteAll()
 }
+
+data class WishCountGroup(
+    val banner: String?,
+    val page: String,
+    val rarity: String,
+    val time: String,
+    val count: Int
+)

@@ -4,6 +4,7 @@ import androidx.room.ColumnInfo
 import androidx.room.Entity
 import androidx.room.ForeignKey
 import androidx.room.PrimaryKey
+import java.util.UUID
 
 @Entity(
     tableName = "wish_record",
@@ -36,5 +37,10 @@ data class WishRecordEntity(
     val isFeatured: Int? = null,
 
     @ColumnInfo(name = "is_placeholder")
-    val isPlaceholder: Int = 0
+    val isPlaceholder: Int = 0,
+
+    // UUID для будущей синхронизации между устройствами. У записей,
+    // созданных до появления колонки, null -- подтянется на этапе облака.
+    @ColumnInfo(name = "uuid")
+    val uuid: String? = UUID.randomUUID().toString()
 )
