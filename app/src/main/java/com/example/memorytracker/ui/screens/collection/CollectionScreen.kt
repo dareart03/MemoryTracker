@@ -9,13 +9,13 @@ import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.GridItemSpan
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.items
+import androidx.compose.foundation.lazy.grid.rememberLazyGridState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
-import androidx.compose.material.icons.filled.MoreVert
+import androidx.compose.material.icons.filled.Info
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
-import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
@@ -30,8 +30,32 @@ import com.example.memorytracker.data.local.entity.MemoryEntity
 import com.example.memorytracker.data.repository.MemoryRepository
 import com.example.memorytracker.util.createImageLoader
 import com.example.memorytracker.util.IconWithFallback
+import com.example.memorytracker.util.FilterAlt
 import com.example.memorytracker.util.MemoryImageWithFallback
 import androidx.compose.ui.platform.LocalConfiguration
+
+/**
+ * Состояние экрана "Коллекция", привязанное к приложению, а не к его
+ * composition: фильтры, панель фильтров, позиция прокрутки сетки и
+ * последний загруженный список карт. При переходе "коллекция -> карта ->
+ * назад" экран пересоздаётся, и состояние из remember с ним терялось.
+ * Синглтон переживает пересоздание экрана: возвращаемся к тем же картам
+ * на том же месте. Список важен и для позиции -- без него свежесозданная
+ * сетка собирается с 0 элементами и принудительно сбрасывает
+ * восстановленный индекс на 0, пока база перечитывается. Живёт до
+ * перезапуска приложения (по аналогии с AppModule.apiSyncVersion).
+ */
+private object CollectionUiState {
+    val characters = mutableStateOf(setOf("Все"))
+    val rarities = mutableStateOf(setOf("Все"))
+    val slots = mutableStateOf("Все")
+    val stellactrums = mutableStateOf(setOf("Все"))
+    val owned = mutableStateOf("Все")
+    val showFilters = mutableStateOf(false)
+    val memories = mutableStateOf<List<MemoryEntity>>(emptyList())
+    var firstVisibleItemIndex = 0
+    var firstVisibleItemScrollOffset = 0
+}
 
 fun Color.isDark(): Boolean {
     val darkness = 1 - (0.299 * red + 0.587 * green + 0.114 * blue)
@@ -45,13 +69,18 @@ fun CollectionScreen(
     onBack: () -> Unit,
     onCardClick: (String) -> Unit
 ) {
-    var memories by remember { mutableStateOf<List<MemoryEntity>>(emptyList()) }
-    var selectedCharacters by rememberSaveable { mutableStateOf(setOf("Все")) }
-    var selectedRarities by rememberSaveable { mutableStateOf(setOf("Все")) }
-    var selectedSlots by rememberSaveable { mutableStateOf("Все") }
-    var selectedStellactrums by rememberSaveable { mutableStateOf(setOf("Все")) }
-    var showOwned by rememberSaveable { mutableStateOf("Все") }
-    var showFilters by remember { mutableStateOf(false) }
+    var showInfo by remember { mutableStateOf(false) }
+
+    // Фильтры, панель фильтров и список карт -- в синглтоне
+    // CollectionUiState, чтобы пережить переход "коллекция -> карта ->
+    // назад" (см. объект выше)
+    var memories by CollectionUiState.memories
+    var selectedCharacters by CollectionUiState.characters
+    var selectedRarities by CollectionUiState.rarities
+    var selectedSlots by CollectionUiState.slots
+    var selectedStellactrums by CollectionUiState.stellactrums
+    var showOwned by CollectionUiState.owned
+    var showFilters by CollectionUiState.showFilters
 
     val context = LocalContext.current
     val imageLoader = remember { createImageLoader(context) }
@@ -62,6 +91,30 @@ fun CollectionScreen(
     val syncVersion = AppModule.apiSyncVersion.intValue
     LaunchedEffect(syncVersion) {
         memories = repository.getAllFromDatabase()
+    }
+
+    // Инструкция показывается один раз -- при первом заходе на экран
+    // (по аналогии с одноразовой инструкцией на экране прокачки)
+    LaunchedEffect(Unit) {
+        if (!AppModule.collectionPreferences.isInfoShown()) {
+            AppModule.collectionPreferences.setInfoShown()
+            showInfo = true
+        }
+    }
+
+    // Позиция прокрутки берётся из синглтона при создании сетки, чтобы
+    // при возврате с экрана карты показать те же карты, что были перед
+    // переходом; изменения пишем обратно в синглтон
+    val gridState = rememberLazyGridState(
+        initialFirstVisibleItemIndex = CollectionUiState.firstVisibleItemIndex,
+        initialFirstVisibleItemScrollOffset = CollectionUiState.firstVisibleItemScrollOffset
+    )
+    LaunchedEffect(gridState) {
+        snapshotFlow { gridState.firstVisibleItemIndex to gridState.firstVisibleItemScrollOffset }
+            .collect { (index, offset) ->
+                CollectionUiState.firstVisibleItemIndex = index
+                CollectionUiState.firstVisibleItemScrollOffset = offset
+            }
     }
 
     val characters = listOf("Все", "Xavier", "Zayne", "Rafayel", "Sylus", "Caleb")
@@ -113,8 +166,11 @@ fun CollectionScreen(
                     }
                 },
                 actions = {
+                    IconButton(onClick = { showInfo = true }) {
+                        Icon(Icons.Default.Info, "Как пользоваться")
+                    }
                     IconButton(onClick = { showFilters = !showFilters }) {
-                        Icon(Icons.Default.MoreVert, "Фильтры")
+                        Icon(Icons.Filled.FilterAlt, "Фильтры")
                     }
                 }
             )
@@ -237,6 +293,7 @@ fun CollectionScreen(
 
             LazyVerticalGrid(
                 columns = GridCells.Fixed(columns),
+                state = gridState,
                 modifier = Modifier.fillMaxSize(),
                 contentPadding = PaddingValues(8.dp),
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
@@ -345,5 +402,14 @@ fun CollectionScreen(
                 }
             }
         }
+    }
+
+    if (showInfo) {
+        AlertDialog(
+            onDismissRequest = { showInfo = false },
+            title = { Text("Как пользоваться") },
+            text = { Text("1. Листайте список и нажимайте на карточку, чтобы открыть её.\n\n2. Значок фильтра (воронка) открывает отбор по персонажу, редкости, стеллактруму, слоту и наличию.\n\n3. Неполученные карточки затемнены; отметить карту полученной и её ранг можно на экране карты.\n\n4. Экран запоминает позицию списка и фильтры: вернувшись с карты, вы окажетесь там же, где были.\n\n5. Вы можете вновь просмотреть это сообщение, нажав на знак ⓘ слева от фильтра.") },
+            confirmButton = { TextButton(onClick = { showInfo = false }) { Text("Понятно") } }
+        )
     }
 }
