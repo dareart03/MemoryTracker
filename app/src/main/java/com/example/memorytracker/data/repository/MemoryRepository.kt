@@ -108,5 +108,6 @@ fun MemoryDto.toEntity() = MemoryEntity(
     baseCritRate = baseCritRate,
     baseCritDamage = baseCritDamage,
     talent = talent,
-    releaseDate = releaseDate
+    releaseDate = releaseDate,
+    sourcePages = sourcePages.joinToString(";;")
 )

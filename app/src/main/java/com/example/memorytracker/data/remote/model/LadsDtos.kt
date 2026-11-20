@@ -21,6 +21,10 @@ data class MemoryDto(
     @SerializedName("baseCritDamage") val baseCritDamage: String = "",
     @SerializedName("talent") val talent: String = "",
     @SerializedName("releaseDate") val releaseDate: String = "",
+    // Страницы-источники карты (баннеры, промисы, ивенты, магазины).
+    // Имена wiki-страниц, как в API; показываются в деталях карты
+    // блоком "Доступно из:".
+    @SerializedName("sourcePages") val sourcePages: List<String> = emptyList(),
     // Имена файлов в images.zip (папки cards/ и portraits/) -- уже с
     // подчёркиваниями и расширением .webp, подставляются в путь как есть.
     @SerializedName("iconArt") val iconArt: String = "",
@@ -36,6 +40,20 @@ data class BannerDto(
     @SerializedName("endDate") val endDate: String = "",
     @SerializedName("featuredMemories") val featuredMemories: List<String> = emptyList(),
     @SerializedName("status") val status: String = ""
+)
+
+// Ивент/промо (10 Days With You, промисы, ивент-магазины и т.п.).
+// Даты, как у баннеров; relatedMemories -- карты, с которыми ивент
+// связан напрямую (награда промиса, фича-ивент и т.п.), по ним детали
+// карты показывают ивент с датами в блоке "Доступно из:".
+data class EventDto(
+    @SerializedName("page") val page: String,
+    @SerializedName("name") val name: String,
+    @SerializedName("kind") val kind: String = "",
+    @SerializedName("startDate") val startDate: String = "",
+    @SerializedName("endDate") val endDate: String = "",
+    @SerializedName("series") val series: String = "",
+    @SerializedName("relatedMemories") val relatedMemories: List<String> = emptyList()
 )
 
 data class AchievementDto(

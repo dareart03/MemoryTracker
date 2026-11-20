@@ -3,6 +3,7 @@ package com.example.memorytracker.data.remote.api
 import android.content.Context
 import com.example.memorytracker.data.remote.model.AchievementDto
 import com.example.memorytracker.data.remote.model.BannerDto
+import com.example.memorytracker.data.remote.model.EventDto
 import com.example.memorytracker.data.remote.model.MemoryDto
 import com.example.memorytracker.data.remote.model.UpgradeCostsRarityDto
 import com.google.gson.Gson
@@ -41,6 +42,9 @@ class LadsDataSource(context: Context) {
 
     suspend fun fetchBanners(): List<BannerDto> =
         fetch("data/banners.json", "banners.json", object : TypeToken<List<BannerDto>>() {}.type)
+
+    suspend fun fetchEvents(): List<EventDto> =
+        fetch("data/events.json", "events.json", object : TypeToken<List<EventDto>>() {}.type)
 
     suspend fun fetchAchievements(): List<AchievementDto> =
         fetch("data/achievements.json", "achievements.json", object : TypeToken<List<AchievementDto>>() {}.type)
