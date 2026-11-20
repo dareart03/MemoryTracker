@@ -20,6 +20,13 @@ import com.example.memorytracker.ui.theme.MemoryTrackerTheme
 import kotlinx.coroutines.launch
 
 class MainActivity : ComponentActivity() {
+
+    companion object {
+        /** Маршрут, на который нужно перейти при следующем открытии
+         *  (сервис просит показать экран OCR после «Завершить OCR»). */
+        var pendingRoute: String? = null
+    }
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
@@ -59,6 +66,9 @@ class MainActivity : ComponentActivity() {
                     runCatching { AppModule.achievementRepository.syncWithApi() }
                         .onSuccess { AppModule.apiSyncVersion.intValue++ }
                         .onFailure { println("SYNC: достижения недоступны (${it.message})") }
+                    runCatching { AppModule.eventRepository.syncWithApi() }
+                        .onSuccess { AppModule.apiSyncVersion.intValue++ }
+                        .onFailure { println("SYNC: ивенты недоступны (${it.message})") }
                     runCatching { AppModule.upgradeRepository.refreshCosts() }
                         .onFailure { println("SYNC: затраты на прокачку недоступны (${it.message})") }
                     runCatching { AppModule.iconRepository.syncIcons() }

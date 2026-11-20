@@ -75,4 +75,7 @@ dependencies {
 
     // Coroutines
     implementation(libs.coroutines.android)
+
+    // OCR (on-device, модель внутри APK)
+    implementation(libs.mlkit.text.recognition)
 }
