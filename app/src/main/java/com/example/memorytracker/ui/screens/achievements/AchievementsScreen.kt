@@ -2,8 +2,10 @@ package com.example.memorytracker.ui.screens.achievements
 
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.selection.toggleable
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.filled.Info
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
@@ -11,6 +13,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
@@ -45,6 +48,13 @@ fun AchievementsScreen(onBack: () -> Unit) {
     var achievements by remember { mutableStateOf<List<Achievement>>(emptyList()) }
     var searchQuery by remember { mutableStateOf("") }
     var selectedCategory by remember { mutableStateOf("Все") }
+    // Галочка "сначала неполученные" -- не переключатель фильтра, а
+    // одноразовая сортировка по нажатию: вниз отправляются только те
+    // достижения, что были выполнены на момент нажатия; отмеченные позже
+    // остаются на месте до следующего нажатия
+    var sinkCompleted by remember { mutableStateOf(false) }
+    var sunkCompletedIds by remember { mutableStateOf<Set<String>>(emptySet()) }
+    var showInfo by remember { mutableStateOf(false) }
     val gson = remember { Gson() }
 
     // Перечитываем базу после каждого этапа синхронизации с API
@@ -64,6 +74,15 @@ fun AchievementsScreen(onBack: () -> Unit) {
                 isCompleted = entity.isCompleted,
                 prevTitle = entity.prevTitle
             )
+        }
+    }
+
+    // Инструкция показывается один раз -- при первом заходе на экран
+    // (по аналогии с экранами коллекции и прокачки)
+    LaunchedEffect(Unit) {
+        if (!AppModule.achievementPreferences.isInfoShown()) {
+            AppModule.achievementPreferences.setInfoShown()
+            showInfo = true
         }
     }
 
@@ -142,6 +161,14 @@ fun AchievementsScreen(onBack: () -> Unit) {
                 (searchQuery.isEmpty() || it.title.contains(searchQuery, ignoreCase = true) || it.description.contains(searchQuery, ignoreCase = true))
     }
 
+    // Сортировка стабильная: внутри групп порядок исходный, меняется
+    // только положение зафиксированных выполненных (в конец списка)
+    val displayed = if (sinkCompleted) {
+        filtered.sortedBy { it.id in sunkCompletedIds }
+    } else {
+        filtered
+    }
+
     fun countForCategory(cat: String): String {
         if (cat == "Все") {
             val done = achievements.count { it.isCompleted }
@@ -160,6 +187,11 @@ fun AchievementsScreen(onBack: () -> Unit) {
                     IconButton(onClick = onBack) {
                         Icon(Icons.AutoMirrored.Filled.ArrowBack, "Назад")
                     }
+                },
+                actions = {
+                    IconButton(onClick = { showInfo = true }) {
+                        Icon(Icons.Default.Info, "Как пользоваться")
+                    }
                 }
             )
         }
@@ -169,17 +201,20 @@ fun AchievementsScreen(onBack: () -> Unit) {
                 modifier = Modifier.fillMaxWidth().padding(start = 16.dp, end = 16.dp, top = 16.dp),
                 colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.primaryContainer)
             ) {
-                Row(
+                Column(
                     modifier = Modifier.padding(16.dp),
-                    verticalAlignment = Alignment.CenterVertically
+                    verticalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
-                    IconWithFallback("diamond", imageLoader, Modifier.size(28.dp))
-                    Spacer(Modifier.width(8.dp))
-                    Text("$earnedDiamonds / $totalDiamonds", style = MaterialTheme.typography.titleMedium)
-                    Spacer(Modifier.weight(1f))
-                    IconWithFallback("medal", imageLoader, Modifier.size(28.dp))
-                    Spacer(Modifier.width(8.dp))
-                    Text("$earnedMedals / $totalMedals", style = MaterialTheme.typography.titleMedium)
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        IconWithFallback("medal", imageLoader, Modifier.size(28.dp))
+                        Spacer(Modifier.width(8.dp))
+                        Text("$earnedMedals / $totalMedals", style = MaterialTheme.typography.titleMedium)
+                    }
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        IconWithFallback("diamond", imageLoader, Modifier.size(28.dp))
+                        Spacer(Modifier.width(8.dp))
+                        Text("$earnedDiamonds / $totalDiamonds", style = MaterialTheme.typography.titleMedium)
+                    }
                 }
             }
 
@@ -210,6 +245,33 @@ fun AchievementsScreen(onBack: () -> Unit) {
                 }
             }
 
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .toggleable(
+                        value = sinkCompleted,
+                        role = Role.Checkbox,
+                        onValueChange = { checked ->
+                            sinkCompleted = checked
+                            if (checked) {
+                                // Фиксируем выполненные на момент нажатия:
+                                // вниз уходят только они, позже отмеченные
+                                // дождутся следующего нажатия
+                                sunkCompletedIds = achievements
+                                    .filter { it.isCompleted }
+                                    .map { it.id }
+                                    .toSet()
+                            }
+                        }
+                    )
+                    .padding(horizontal = 16.dp, vertical = 8.dp)
+            ) {
+                Checkbox(checked = sinkCompleted, onCheckedChange = null)
+                Spacer(Modifier.width(4.dp))
+                Text("Сначала показывать неполученные", style = MaterialTheme.typography.bodyMedium)
+            }
+
             LazyColumn(
                 modifier = Modifier.fillMaxSize(),
                 contentPadding = PaddingValues(16.dp),
@@ -230,8 +292,8 @@ fun AchievementsScreen(onBack: () -> Unit) {
                         )
                     }
                 }
-                items(filtered.size) { index ->
-                    val achievement = filtered[index]
+                items(displayed.size) { index ->
+                    val achievement = displayed[index]
                     val locked = isLocked(achievement)
                     Card(
                         modifier = Modifier.fillMaxWidth().alpha(if (locked) 0.5f else 1f),
@@ -259,26 +321,26 @@ fun AchievementsScreen(onBack: () -> Unit) {
                             Checkbox(
                                 checked = achievement.isCompleted,
                                 onCheckedChange = { checked ->
-                                    val updated = achievements.map { a ->
-                                        if (a.id == achievement.id) {
-                                            a.copy(isCompleted = checked)
-                                        } else if (!checked && isAfterInChain(achievement, a)) {
-                                            a.copy(isCompleted = false)
-                                        } else {
-                                            a
+                                    // Серийные достижения открываются по порядку:
+                                    // снятие галочки со среднего этапа сбрасывает
+                                    // и все следующие за ним -- и в списке, и в базе
+                                    val resetIds = if (checked) {
+                                        emptyList()
+                                    } else {
+                                        achievements
+                                            .filter { it.isCompleted && isAfterInChain(achievement, it) }
+                                            .map { it.id }
+                                    }
+                                    achievements = achievements.map { a ->
+                                        when {
+                                            a.id == achievement.id -> a.copy(isCompleted = checked)
+                                            a.id in resetIds -> a.copy(isCompleted = false)
+                                            else -> a
                                         }
                                     }
-                                    achievements = updated
                                     scope.launch {
                                         AppModule.achievementRepository.updateCompleted(achievement.id, checked)
-                                        // Если снимаем галочку — сбрасываем все последующие в БД
-                                        if (!checked) {
-                                            updated.forEach { a ->
-                                                if (isAfterInChain(achievement, a) && a.isCompleted != (achievements.find { it.id == a.id }?.isCompleted ?: false)) {
-                                                    AppModule.achievementRepository.updateCompleted(a.id, false)
-                                                }
-                                            }
-                                        }
+                                        resetIds.forEach { AppModule.achievementRepository.updateCompleted(it, false) }
                                     }
                                 },
                                 enabled = !locked
@@ -288,6 +350,15 @@ fun AchievementsScreen(onBack: () -> Unit) {
                 }
             }
         }
+    }
+
+    if (showInfo) {
+        AlertDialog(
+            onDismissRequest = { showInfo = false },
+            title = { Text("Как пользоваться") },
+            text = { Text("1. Отмечайте галочками выполненные достижения -- медали и алмазы посчитаются в карточке сверху.\n\n2. Серийные достижения (I, II, III...) открываются по порядку: снятие галочки со среднего этапа сбросит и все следующие за ним.\n\n3. Галочка «Сначала показывать неполученные» отправляет вниз списка достижения, выполненные на момент нажатия. Снимите её и нажмите снова, чтобы обновить порядок.\n\n4. Вкладки фильтруют по категориям, поиск ищет по названию и описанию.\n\n5. Это сообщение можно снова открыть кнопкой ⓘ в правом верхнем углу.") },
+            confirmButton = { TextButton(onClick = { showInfo = false }) { Text("Понятно") } }
+        )
     }
 }
 
