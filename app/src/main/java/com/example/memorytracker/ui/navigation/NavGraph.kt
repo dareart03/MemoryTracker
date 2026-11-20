@@ -10,17 +10,27 @@ import androidx.navigation.compose.composable
 import androidx.navigation.navArgument
 import com.example.memorytracker.ui.screens.menu.MainScreen
 import com.example.memorytracker.AppModule
+import com.example.memorytracker.MainActivity
 import com.example.memorytracker.ui.screens.collection.CollectionScreen
 import com.example.memorytracker.ui.screens.detail.CardDetailScreen
 import com.example.memorytracker.ui.screens.upgrade.UpgradeScreen
 import com.example.memorytracker.ui.screens.wish.WishScreen
 import com.example.memorytracker.ui.screens.achievements.AchievementsScreen
 import com.example.memorytracker.ui.screens.settings.SettingsScreen
+import com.example.memorytracker.ui.screens.ocr.OcrScreen
 import kotlinx.coroutines.launch
 
 @Composable
 fun NavGraph(navController: NavHostController) {
     val scope = rememberCoroutineScope()
+
+    // Сервис (например, «Завершить OCR») просит открыть конкретный экран
+    LaunchedEffect(Unit) {
+        MainActivity.pendingRoute?.let { route ->
+            MainActivity.pendingRoute = null
+            navController.navigate(route)
+        }
+    }
 
     NavHost(
         navController = navController,
@@ -35,6 +45,10 @@ fun NavGraph(navController: NavHostController) {
 
         composable("wish_history") {
             WishScreen(onBack = { navController.popBackStack() })
+        }
+
+        composable("ocr") {
+            OcrScreen(onBack = { navController.popBackStack() })
         }
 
         composable("collection") {
@@ -54,6 +68,7 @@ fun NavGraph(navController: NavHostController) {
                 pageName = pageName,
                 memoryRepository = AppModule.memoryRepository,
                 bannerRepository = AppModule.bannerRepository,
+                eventRepository = AppModule.eventRepository,
                 onBack = { navController.popBackStack() }
             )
         }

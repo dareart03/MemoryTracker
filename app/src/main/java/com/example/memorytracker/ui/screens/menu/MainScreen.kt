@@ -3,6 +3,7 @@ package com.example.memorytracker.ui.screens.menu
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material3.*
 import androidx.compose.runtime.Composable
@@ -25,8 +26,8 @@ fun MainScreen(
     onSettingsClick: () -> Unit
 ) {
     val items = listOf(
-        MenuItem("Импорт", Icons.Default.Settings, "ocr", enabled = false), // заглушка
-        MenuItem("Счётчик желаний", Icons.Default.Settings, "wish_history", enabled = false),
+        MenuItem("OCR", Icons.Default.Search, "ocr"),
+        MenuItem("Счётчик желаний", Icons.Default.Settings, "wish_history"),
         MenuItem("Коллекция", Icons.Default.Settings, "collection"),
         MenuItem("Достижения", Icons.Default.Settings, "achievements"),
         MenuItem("Калькулятор", Icons.Default.Settings, "upgrade"),
