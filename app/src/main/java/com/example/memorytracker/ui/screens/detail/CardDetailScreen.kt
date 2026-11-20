@@ -16,8 +16,10 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.example.memorytracker.AppModule
 import com.example.memorytracker.data.local.entity.BannerEntity
+import com.example.memorytracker.data.local.entity.EventEntity
 import com.example.memorytracker.data.local.entity.MemoryEntity
 import com.example.memorytracker.data.repository.BannerRepository
+import com.example.memorytracker.data.repository.EventRepository
 import com.example.memorytracker.data.repository.MemoryRepository
 import com.example.memorytracker.util.createImageLoader
 import com.example.memorytracker.util.IconWithFallback
@@ -25,27 +27,40 @@ import com.example.memorytracker.util.MemoryImageWithFallback
 import kotlinx.coroutines.launch
 import androidx.compose.foundation.shape.RoundedCornerShape
 
+/** Диалоги подтверждения на экране карты. Хранится одно значение
+ *  на все -- одновременно открыт может быть только один диалог. */
+private enum class DetailDialog { SET_RANK_FIRST, CHANGE_RANK, UNMARK }
+
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun CardDetailScreen(
     pageName: String,
     memoryRepository: MemoryRepository,
     bannerRepository: BannerRepository,
+    eventRepository: EventRepository,
     onBack: () -> Unit
 ) {
     val context = LocalContext.current
     val imageLoader = remember { createImageLoader(context) }
     var memory by remember { mutableStateOf<MemoryEntity?>(null) }
     var banners by remember { mutableStateOf<List<BannerEntity>>(emptyList()) }
-    var showRankWarning by remember { mutableStateOf(false) }
-    var showUnmarkWarning by remember { mutableStateOf(false) }
-    var showChangeRankWarning by remember { mutableStateOf(false) }
+    var events by remember { mutableStateOf<List<EventEntity>>(emptyList()) }
+    // Открытый сейчас диалог подтверждения. Одно состояние на все
+    // диалоги: при двух почти одновременных нажатиях (двумя пальцами)
+    // на плашку ранга и "убрать из полученных" откроется один диалог,
+    // а не два стеком -- иначе оба подтверждения параллельно меняют
+    // базу, и карта оказывается полученной и неполученной сразу
+    var dialog by remember { mutableStateOf<DetailDialog?>(null) }
     var pendingRank by remember { mutableIntStateOf(-1) }
     val scope = rememberCoroutineScope()
 
-    LaunchedEffect(pageName) {
+    // Перечитываем и по apiSyncVersion: экран может открыться раньше
+    // конца синхронизации -- тогда баннеры/ивенты догрузятся сами
+    val syncVersion = AppModule.apiSyncVersion.intValue
+    LaunchedEffect(pageName, syncVersion) {
         memory = memoryRepository.getByPageName(pageName)
         banners = bannerRepository.getAll()
+        events = eventRepository.getAll()
     }
 
     Scaffold(
@@ -61,10 +76,6 @@ fun CardDetailScreen(
         }
     ) { padding ->
         memory?.let { mem ->
-            val relevantBanners = banners.filter { banner ->
-                val mems = banner.featuredMemories.split(";;").map { it.trim() }
-                mems.any { it.equals(mem.name, ignoreCase = true) }
-            }
             val emoji = AppModule.memoryRepository.getEmojiForCharacter(mem.featuredCharacter)
 
             Column(
@@ -146,18 +157,79 @@ fun CardDetailScreen(
                     }
                 }
 
-                // Баннеры
-                if (relevantBanners.isNotEmpty()) {
+                // Источники карты.
+                // Баннерные карты: только запуски баннеров (оригиналы и
+                // рераны -- карта ищется в featuredMemories), новые сверху.
+                // Карты из ивентов (у которых нет баннеров): ивенты из
+                // relatedMemories -- промо (10 Days With You), соло-, миф-
+                // и прочие ивенты с датами; бонусные ивенты баннеров
+                // (Memory Growth Bonus) не показываем, промисы выводятся
+                // сезонами ниже. Промисы: название сезона берём из
+                // sourcePages карты ("Promise Season 6", "Promise Seasons
+                // 6 & 7 Rerun"), даты -- из ивентов kind=promise /
+                // promise-event-rerun с этой картой. Остаток sourcePages
+                // (магазины и т.п.) -- строками без дат.
+                val cardBanners = banners.filter { listsCard(mem.name, it.featuredMemories) }
+
+                // имя, период для показа, startDate для сортировки (новые сверху)
+                val datedSources = mutableListOf<Triple<String, String, String>>()
+                cardBanners.forEach { banner ->
+                    datedSources.add(
+                        Triple(banner.name, formatSourcePeriod(banner.startDate, banner.endDate), banner.startDate)
+                    )
+                }
+                if (cardBanners.isEmpty()) {
+                    events.filter {
+                        it.kind != "promise" && it.kind != "promise-event-rerun" &&
+                                it.kind != "memory-growth-bonus" && listsCard(mem.name, it.relatedMemories)
+                    }.forEach { event ->
+                        datedSources.add(
+                            Triple(
+                                eventDisplayName(event.name),
+                                formatSourcePeriod(event.startDate, event.endDate),
+                                event.startDate
+                            )
+                        )
+                    }
+                }
+                mem.sourcePages.split(";;").map { it.trim() }
+                    .filter { it.startsWith("Promise Season") }
+                    .forEach { season ->
+                        val kind = if ("Rerun" in season) "promise-event-rerun" else "promise"
+                        val event = events.filter { it.kind == kind && listsCard(mem.name, it.relatedMemories) }
+                            .sortedByDescending { it.startDate }.firstOrNull()
+                        datedSources.add(
+                            Triple(
+                                season,
+                                event?.let { formatSourcePeriod(it.startDate, it.endDate) } ?: "",
+                                event?.startDate ?: ""
+                            )
+                        )
+                    }
+                datedSources.sortByDescending { it.third }
+
+                val coveredNames = datedSources.map { it.first.lowercase().trim() }.toSet()
+                val otherSources = mem.sourcePages.split(";;")
+                    .map { it.trim() }
+                    .filter { it.isNotEmpty() && it.lowercase() !in coveredNames }
+
+                if (datedSources.isNotEmpty() || otherSources.isNotEmpty()) {
                     Spacer(Modifier.height(16.dp))
                     Card(
                         modifier = Modifier.fillMaxWidth(),
                         colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)
                     ) {
                         Column(modifier = Modifier.padding(16.dp)) {
-                            Text("Доступна в баннерах:", style = MaterialTheme.typography.titleMedium)
+                            Text("Доступно из:", style = MaterialTheme.typography.titleMedium)
                             Spacer(Modifier.height(4.dp))
-                            relevantBanners.forEach { banner ->
-                                Text("• ${banner.name}", style = MaterialTheme.typography.bodySmall)
+                            datedSources.forEach { (name, period, _) ->
+                                Text(
+                                    text = "• $name" + if (period.isNotEmpty()) " ($period)" else "",
+                                    style = MaterialTheme.typography.bodySmall
+                                )
+                            }
+                            otherSources.forEach { source ->
+                                Text("• $source", style = MaterialTheme.typography.bodySmall)
                             }
                         }
                     }
@@ -171,16 +243,18 @@ fun CardDetailScreen(
 
                 val currentRank = mem.currentRank ?: -1
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    listOf("R0", "R1", "R2", "R3").forEachIndexed { index, label ->
+                    for (index in 0..3) {
                         FilterChip(
                             selected = index == currentRank,
                             onClick = {
-                                if (mem.isOwned == 0 && index >= 0) {
+                                // пока открыт диалог, плашки не кликаем
+                                if (dialog != null) return@FilterChip
+                                if (mem.isOwned == 0) {
                                     pendingRank = index
-                                    showRankWarning = true
-                                } else if (mem.isOwned == 1 && index != currentRank) {
+                                    dialog = DetailDialog.SET_RANK_FIRST
+                                } else if (index != currentRank) {
                                     pendingRank = index
-                                    showChangeRankWarning = true
+                                    dialog = DetailDialog.CHANGE_RANK
                                 } else {
                                     val newRank = if (index == currentRank) null else index
                                     scope.launch {
@@ -189,7 +263,17 @@ fun CardDetailScreen(
                                     }
                                 }
                             },
-                            label = { Text(label) }
+                            // Ранг показываем игровой иконкой Memory_Rank_<N>
+                            // (ключ memory_rank_<N> в манифесте иконок),
+                            // а не текстом R<N>
+                            label = {
+                                IconWithFallback(
+                                    "memory_rank_$index",
+                                    imageLoader,
+                                    Modifier.size(24.dp),
+                                    contentDescription = "Ранг $index"
+                                )
+                            }
                         )
                     }
                 }
@@ -198,7 +282,7 @@ fun CardDetailScreen(
 
                 if (mem.isOwned == 1) {
                     OutlinedButton(
-                        onClick = { showUnmarkWarning = true },
+                        onClick = { if (dialog == null) dialog = DetailDialog.UNMARK },
                         modifier = Modifier.fillMaxWidth()
                     ) {
                         Text("Убрать из полученных")
@@ -208,9 +292,9 @@ fun CardDetailScreen(
         }
     }
 
-    if (showRankWarning) {
-        AlertDialog(
-            onDismissRequest = { showRankWarning = false },
+    when (dialog) {
+        DetailDialog.SET_RANK_FIRST -> AlertDialog(
+            onDismissRequest = { dialog = null },
             title = { Text("Изменение ранга") },
             text = { Text("Эта карточка ещё не отмечена как полученная. Отметить как полученную и установить ранг R$pendingRank?") },
             confirmButton = {
@@ -220,35 +304,33 @@ fun CardDetailScreen(
                         memoryRepository.updateRank(pageName, pendingRank)
                         memory = memory?.copy(isOwned = 1, currentRank = pendingRank)
                     }
-                    showRankWarning = false
+                    dialog = null
                 }) { Text("Да") }
             },
-            dismissButton = { TextButton(onClick = { showRankWarning = false }) { Text("Нет") } }
+            dismissButton = { TextButton(onClick = { dialog = null }) { Text("Нет") } }
         )
-    }
 
-    if (showChangeRankWarning) {
-        val currentRankLabel = memory?.currentRank?.let { "R$it" } ?: "R0"
-        AlertDialog(
-            onDismissRequest = { showChangeRankWarning = false },
-            title = { Text("Изменение ранга") },
-            text = { Text("Изменить ранг с $currentRankLabel на R$pendingRank?") },
-            confirmButton = {
-                TextButton(onClick = {
-                    scope.launch {
-                        memoryRepository.updateRank(pageName, pendingRank)
-                        memory = memory?.copy(currentRank = pendingRank)
-                    }
-                    showChangeRankWarning = false
-                }) { Text("Да") }
-            },
-            dismissButton = { TextButton(onClick = { showChangeRankWarning = false }) { Text("Нет") } }
-        )
-    }
+        DetailDialog.CHANGE_RANK -> {
+            val currentRankLabel = memory?.currentRank?.let { "R$it" } ?: "R0"
+            AlertDialog(
+                onDismissRequest = { dialog = null },
+                title = { Text("Изменение ранга") },
+                text = { Text("Изменить ранг с $currentRankLabel на R$pendingRank?") },
+                confirmButton = {
+                    TextButton(onClick = {
+                        scope.launch {
+                            memoryRepository.updateRank(pageName, pendingRank)
+                            memory = memory?.copy(currentRank = pendingRank)
+                        }
+                        dialog = null
+                    }) { Text("Да") }
+                },
+                dismissButton = { TextButton(onClick = { dialog = null }) { Text("Нет") } }
+            )
+        }
 
-    if (showUnmarkWarning) {
-        AlertDialog(
-            onDismissRequest = { showUnmarkWarning = false },
+        DetailDialog.UNMARK -> AlertDialog(
+            onDismissRequest = { dialog = null },
             title = { Text("Убрать из полученных") },
             text = { Text("Снять отметку о получении карточки и сбросить ранг?") },
             confirmButton = {
@@ -258,11 +340,13 @@ fun CardDetailScreen(
                         memoryRepository.updateRank(pageName, null)
                         memory = memory?.copy(isOwned = 0, currentRank = null)
                     }
-                    showUnmarkWarning = false
+                    dialog = null
                 }) { Text("Да") }
             },
-            dismissButton = { TextButton(onClick = { showUnmarkWarning = false }) { Text("Нет") } }
+            dismissButton = { TextButton(onClick = { dialog = null }) { Text("Нет") } }
         )
+
+        null -> Unit
     }
 }
 
@@ -274,5 +358,38 @@ fun StatRow(label: String, value: String) {
     ) {
         Text(label, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
         Text(value, style = MaterialTheme.typography.bodyMedium)
+    }
+}
+
+/** Есть ли имя карты в ";;"-списке имён (featuredMemories баннера
+ *  или relatedMemories ивента), без учёта регистра. */
+private fun listsCard(memoryName: String, namesList: String): Boolean =
+    namesList.split(";;").map { it.trim() }.any { it.equals(memoryName, ignoreCase = true) }
+
+/** У промо-ивентов имя содержит список карт в скобках:
+ *  "10 Days With You (Sylus: Autumn Eyes)" -> "10 Days With You" */
+private fun eventDisplayName(name: String): String {
+    val cut = name.substringBefore(" (")
+    return if (cut.isBlank()) name else cut
+}
+
+/** "2026-11-17 05:00:00" + "2026-11-24 04:59:00" -> "17.11.2026 - 24.11.2026".
+ *  Даты из API приходят с временем суток (конец -- на минуту меньше
+ *  полуночи следующего дня) -- время отбрасываем. Пустые значения
+ *  (напр. у постоянного пула без сроков) опускаем. */
+fun formatSourcePeriod(start: String, end: String): String {
+    fun fmt(dateTime: String): String? {
+        val parts = dateTime.trim().take(10).split("-")
+        return if (parts.size == 3 && parts.all { it.isNotEmpty() }) {
+            "${parts[2]}.${parts[1]}.${parts[0]}"
+        } else null
+    }
+    val s = fmt(start)
+    val e = fmt(end)
+    return when {
+        s != null && e != null -> "$s - $e"
+        s != null -> "с $s"
+        e != null -> "до $e"
+        else -> ""
     }
 }
