@@ -49,15 +49,27 @@ import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.gestures.waitForUpOrCancellation
-import androidx.compose.material.icons.filled.MoreVert
 import kotlinx.coroutines.flow.first
 import androidx.compose.ui.composed
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.runtime.rememberUpdatedState
 import com.example.memorytracker.data.local.BottlesOwnedData
 import androidx.compose.ui.platform.LocalConfiguration
+import androidx.compose.ui.res.painterResource
+import com.example.memorytracker.R
 
 fun formatNumber(n: Long): String = NumberFormat.getNumberInstance(Locale.getDefault()).format(n)
+
+// Порядок редкостей при сортировке: сначала 5*, затем 4*, затем 3*
+private fun raritySortKey(rarity: String): Int = when (rarity) {
+    "5" -> 0
+    "4" -> 1
+    else -> 2
+}
+
+// Только цифры и не длиннее лимита -- защита полей ресурсов от переполнения
+private fun String.cappedDigits(maxLength: Int = 9): String =
+    this.filter(Char::isDigit).take(maxLength)
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -85,6 +97,7 @@ fun UpgradeScreen(
     var planSearch by remember { mutableStateOf("") }
     var fromCardDetail by remember { mutableStateOf(false) }
     var showDeleteAllWarning by remember { mutableStateOf(false) }
+    var planToDelete by remember { mutableStateOf<UpgradePlanEntity?>(null) }
     var showCrystalEditor by remember { mutableStateOf(false) }
 
     var ownedGoldGlobal by remember { mutableStateOf("") }
@@ -157,7 +170,16 @@ fun UpgradeScreen(
                     (filterStellactrum == "Все" || it.stellactrumType == filterStellactrum) &&
                     (searchQuery.isEmpty() || it.name.contains(searchQuery, ignoreCase = true))
         }
-        .sortedBy { it.pageName in planPageNames }
+        // Сначала карты без плана (они в конце списка и затемнены), затем
+        // от новых к старым по дате релиза (сравнение строк yyyy-MM-dd --
+        // хронологическое, время отбрасываем), затем редкость 5 -> 4 -> 3.
+        // Сортировка стабильная: при равной дате и редкости порядок тот,
+        // в котором карты пришли из API.
+        .sortedWith(
+            compareBy<MemoryEntity> { it.pageName in planPageNames }
+                .thenByDescending { it.releaseDate.take(10) }
+                .thenBy { raritySortKey(it.rarity) }
+        )
 
     val filteredPlans = plans.filter { plan ->
         val memory = allMemories.find { it.pageName == plan.memoryPageName }
@@ -238,7 +260,7 @@ fun UpgradeScreen(
                                     Text(memory.name, style = MaterialTheme.typography.bodyMedium)
                                     Text("${plan.fromLevel} → ${plan.toLevel}", style = MaterialTheme.typography.bodySmall)
                                 }
-                                IconButton(onClick = { scope.launch { upgradeRepository.removePlan(plan); plans = upgradeRepository.getAllPlans() } }) { Icon(Icons.Default.Close, "Удалить") }
+                                IconButton(onClick = { planToDelete = plan }) { Icon(Icons.Default.Close, "Удалить") }
                             }
                         }
                     }
@@ -253,6 +275,17 @@ fun UpgradeScreen(
 
     if (showDeleteAllWarning) {
         AlertDialog(onDismissRequest = { showDeleteAllWarning = false }, title = { Text("Удалить все планы") }, text = { Text("Вы уверены, что хотите удалить все планы?") }, confirmButton = { TextButton(onClick = { scope.launch { upgradeRepository.deleteAll(); plans = upgradeRepository.getAllPlans() }; showDeleteAllWarning = false }) { Text("Да") } }, dismissButton = { TextButton(onClick = { showDeleteAllWarning = false }) { Text("Нет") } })
+    }
+
+    planToDelete?.let { plan ->
+        val planMemory = allMemories.find { it.pageName == plan.memoryPageName }
+        AlertDialog(
+            onDismissRequest = { planToDelete = null },
+            title = { Text("Удалить план") },
+            text = { Text("Вы уверены, что хотите удалить план «${planMemory?.name ?: plan.memoryPageName}»?") },
+            confirmButton = { TextButton(onClick = { scope.launch { upgradeRepository.removePlan(plan); plans = upgradeRepository.getAllPlans() }; planToDelete = null }) { Text("Да") } },
+            dismissButton = { TextButton(onClick = { planToDelete = null }) { Text("Нет") } }
+        )
     }
 
     if (showCrystalEditor) {
@@ -282,15 +315,15 @@ fun UpgradeScreen(
             ) { padding ->
                 Column(Modifier.fillMaxSize().padding(padding).verticalScroll(rememberScrollState()).padding(16.dp)) {
                     Row(verticalAlignment = Alignment.CenterVertically) { IconWithFallback("gold", imageLoader, Modifier.size(24.dp)); Spacer(Modifier.width(8.dp)); Text("Золото:", style = MaterialTheme.typography.titleSmall) }
-                    OutlinedTextField(value = editGold, onValueChange = { editGold = it }, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number), modifier = Modifier.fillMaxWidth(), singleLine = true)
+                    OutlinedTextField(value = editGold, onValueChange = { editGold = it.cappedDigits() }, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number), modifier = Modifier.fillMaxWidth(), singleLine = true)
                     Spacer(Modifier.height(16.dp))
                     Row(verticalAlignment = Alignment.CenterVertically) { IconWithFallback("exp_bottle_ssr", imageLoader, Modifier.size(24.dp)); Spacer(Modifier.width(8.dp)); Text("Бутылки опыта:", style = MaterialTheme.typography.titleSmall) }
                     Spacer(Modifier.height(4.dp))
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        OutlinedTextField(value = if (editBottles.n == 0L) "" else editBottles.n.toString(), onValueChange = { editBottles = editBottles.copy(n = it.toLongOrNull() ?: 0) }, label = { Text("N") }, supportingText = { Text("10 EXP") }, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number), modifier = Modifier.weight(1f), singleLine = true)
-                        OutlinedTextField(value = if (editBottles.r == 0L) "" else editBottles.r.toString(), onValueChange = { editBottles = editBottles.copy(r = it.toLongOrNull() ?: 0) }, label = { Text("R") }, supportingText = { Text("50 EXP") }, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number), modifier = Modifier.weight(1f), singleLine = true)
-                        OutlinedTextField(value = if (editBottles.sr == 0L) "" else editBottles.sr.toString(), onValueChange = { editBottles = editBottles.copy(sr = it.toLongOrNull() ?: 0) }, label = { Text("SR") }, supportingText = { Text("250 EXP") }, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number), modifier = Modifier.weight(1f), singleLine = true)
-                        OutlinedTextField(value = if (editBottles.ssr == 0L) "" else editBottles.ssr.toString(), onValueChange = { editBottles = editBottles.copy(ssr = it.toLongOrNull() ?: 0) }, label = { Text("SSR") }, supportingText = { Text("1000 EXP") }, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number), modifier = Modifier.weight(1f), singleLine = true)
+                        OutlinedTextField(value = if (editBottles.n == 0L) "" else editBottles.n.toString(), onValueChange = { editBottles = editBottles.copy(n = it.cappedDigits().toLongOrNull() ?: 0) }, label = { Text("N") }, supportingText = { Text("10\nEXP", textAlign = TextAlign.Center, modifier = Modifier.fillMaxWidth()) }, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number), modifier = Modifier.weight(1f), singleLine = true)
+                        OutlinedTextField(value = if (editBottles.r == 0L) "" else editBottles.r.toString(), onValueChange = { editBottles = editBottles.copy(r = it.cappedDigits().toLongOrNull() ?: 0) }, label = { Text("R") }, supportingText = { Text("50\nEXP", textAlign = TextAlign.Center, modifier = Modifier.fillMaxWidth()) }, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number), modifier = Modifier.weight(1f), singleLine = true)
+                        OutlinedTextField(value = if (editBottles.sr == 0L) "" else editBottles.sr.toString(), onValueChange = { editBottles = editBottles.copy(sr = it.cappedDigits().toLongOrNull() ?: 0) }, label = { Text("SR") }, supportingText = { Text("250\nEXP", textAlign = TextAlign.Center, modifier = Modifier.fillMaxWidth()) }, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number), modifier = Modifier.weight(1f), singleLine = true)
+                        OutlinedTextField(value = if (editBottles.ssr == 0L) "" else editBottles.ssr.toString(), onValueChange = { editBottles = editBottles.copy(ssr = it.cappedDigits().toLongOrNull() ?: 0) }, label = { Text("SSR") }, supportingText = { Text("1000\nEXP", textAlign = TextAlign.Center, modifier = Modifier.fillMaxWidth()) }, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number), modifier = Modifier.weight(1f), singleLine = true)
                     }
                     Spacer(Modifier.height(16.dp))
                     stellactrums.forEach { stella ->
@@ -299,9 +332,9 @@ fun UpgradeScreen(
                             Row(verticalAlignment = Alignment.CenterVertically) { IconWithFallback("stellactrum_${stella.lowercase()}", imageLoader, Modifier.size(24.dp)); Spacer(Modifier.width(8.dp)); Text("Цвет $stella:", style = MaterialTheme.typography.titleSmall) }
                             Spacer(Modifier.height(4.dp))
                             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                                OutlinedTextField(value = if (cur.n == 0L) "" else cur.n.toString(), onValueChange = { editCrystals[stella] = CrystalOwned(n = it.toLongOrNull() ?: 0, r = cur.r, sr = cur.sr, gold = cur.gold) }, label = { Text("N") }, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number), modifier = Modifier.weight(1f), singleLine = true)
-                                OutlinedTextField(value = if (cur.r == 0L) "" else cur.r.toString(), onValueChange = { editCrystals[stella] = CrystalOwned(n = cur.n, r = it.toLongOrNull() ?: 0, sr = cur.sr, gold = cur.gold) }, label = { Text("R") }, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number), modifier = Modifier.weight(1f), singleLine = true)
-                                OutlinedTextField(value = if (cur.sr == 0L) "" else cur.sr.toString(), onValueChange = { editCrystals[stella] = CrystalOwned(n = cur.n, r = cur.r, sr = it.toLongOrNull() ?: 0, gold = cur.gold) }, label = { Text("SR") }, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number), modifier = Modifier.weight(1f), singleLine = true)
+                                OutlinedTextField(value = if (cur.n == 0L) "" else cur.n.toString(), onValueChange = { editCrystals[stella] = CrystalOwned(n = it.cappedDigits().toLongOrNull() ?: 0, r = cur.r, sr = cur.sr, gold = cur.gold) }, label = { Text("N") }, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number), modifier = Modifier.weight(1f), singleLine = true)
+                                OutlinedTextField(value = if (cur.r == 0L) "" else cur.r.toString(), onValueChange = { editCrystals[stella] = CrystalOwned(n = cur.n, r = it.cappedDigits().toLongOrNull() ?: 0, sr = cur.sr, gold = cur.gold) }, label = { Text("R") }, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number), modifier = Modifier.weight(1f), singleLine = true)
+                                OutlinedTextField(value = if (cur.sr == 0L) "" else cur.sr.toString(), onValueChange = { editCrystals[stella] = CrystalOwned(n = cur.n, r = cur.r, sr = it.cappedDigits().toLongOrNull() ?: 0, gold = cur.gold) }, label = { Text("SR") }, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number), modifier = Modifier.weight(1f), singleLine = true)
                             }
                             Spacer(Modifier.height(8.dp))
                         }
@@ -312,7 +345,7 @@ fun UpgradeScreen(
     }
 
     if (showInfo) {
-        AlertDialog(onDismissRequest = { showInfo = false }, title = { Text("Как пользоваться") }, text = { Text("1. Нажмите «+», чтобы добавить карту в план прокачки.\n\n2. Укажите уровни «С» и «До».\n\n3. Введите количество имеющихся материалов.\n\n4. Кнопка «Итог» покажет сводку нужных ресурсов.\n\n5. Кнопка «Ресурсы» позволит вам записать запас ваших материалов.\n\n6. Вы можете вновь просмотреть информацию, нажав на знак 🛈 в верхнем правом углу.") }, confirmButton = { TextButton(onClick = { showInfo = false }) { Text("Понятно") } })
+        AlertDialog(onDismissRequest = { showInfo = false }, title = { Text("Как пользоваться") }, text = { Text("1. Нажмите «+», чтобы добавить карту в план прокачки.\n\n2. Укажите уровни «С» и «До».\n\n3. Введите количество имеющихся материалов.\n\n4. Кнопка «Итог» покажет сводку нужных ресурсов.\n\n5. Кнопка «Ресурсы» позволит вам записать запас ваших материалов.\n\n6. Вы можете вновь просмотреть информацию, нажав на знак ⓘ в верхнем правом углу.") }, confirmButton = { TextButton(onClick = { showInfo = false }) { Text("Понятно") } })
     }
 
     if (showSummary) {
@@ -394,7 +427,7 @@ fun UpgradeScreen(
                             contentAlignment = Alignment.Center
                         ) {
                             IconButton(onClick = { showPickerFilters = !showPickerFilters }) {
-                                Icon(Icons.Default.MoreVert, "Фильтры")
+                                Icon(painterResource(R.drawable.ic_filter), "Фильтры")
                             }
                         }
                     }
@@ -524,31 +557,24 @@ fun UpgradeScreen(
                     if (tR > 0L) Row(verticalAlignment = Alignment.CenterVertically) { IconWithFallback("crystal_r_${stella.lowercase()}", imageLoader, Modifier.size(20.dp)); Spacer(Modifier.width(4.dp)); Text("R-кристаллы: ${formatNumber(tR)}") }
                     if (tSR > 0L) Row(verticalAlignment = Alignment.CenterVertically) { IconWithFallback("crystal_sr_${stella.lowercase()}", imageLoader, Modifier.size(20.dp)); Spacer(Modifier.width(4.dp)); Text("SR-кристаллы: ${formatNumber(tSR)}") }
                     Row(verticalAlignment = Alignment.CenterVertically) { IconWithFallback("gold", imageLoader, Modifier.size(20.dp)); Spacer(Modifier.width(4.dp)); Text("Золото: ${formatNumber(tG)}") }
-                    if (tExp > 0L) {
-                        Row(verticalAlignment = Alignment.CenterVertically) { IconWithFallback("exp_bottle_sr", imageLoader, Modifier.size(20.dp)); Spacer(Modifier.width(4.dp)); Text("Опыт: ${formatNumber(tExp)}") }
-                        val needBottles = bottlesForExp(tExp)
-                        val bottleParts = buildList {
-                            if (needBottles.ssr > 0) add("SSR ×${formatNumber(needBottles.ssr)}")
-                            if (needBottles.sr > 0) add("SR ×${formatNumber(needBottles.sr)}")
-                            if (needBottles.r > 0) add("R ×${formatNumber(needBottles.r)}")
-                            if (needBottles.n > 0) add("N ×${formatNumber(needBottles.n)}")
-                        }.joinToString(", ")
-                        Row(verticalAlignment = Alignment.CenterVertically) { IconWithFallback("exp_bottle_n", imageLoader, Modifier.size(20.dp)); Spacer(Modifier.width(4.dp)); Text("или бутылки: $bottleParts") }
-                    }
+                    if (tExp > 0L) Row(verticalAlignment = Alignment.CenterVertically) { IconWithFallback("exp_bottle_sr", imageLoader, Modifier.size(20.dp)); Spacer(Modifier.width(4.dp)); Text("Опыт: ${formatNumber(tExp)}") }
                     if (awakeningHeart != null) Row(verticalAlignment = Alignment.CenterVertically) { IconWithFallback("awakening_heart_${awakeningHeart.lowercase()}", imageLoader, Modifier.size(20.dp)); Spacer(Modifier.width(4.dp)); Text("Сердце пробуждения: $awakeningHeart") }
                     Spacer(Modifier.height(8.dp)); HorizontalDivider(); Spacer(Modifier.height(8.dp))
                     Text("Есть в наличии:", style = MaterialTheme.typography.titleSmall)
-                    OutlinedTextField(ownedN, { ownedN = it }, label = { Text("N-кристаллы") }, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number), modifier = Modifier.fillMaxWidth(), singleLine = true)
-                    Spacer(Modifier.height(4.dp)); OutlinedTextField(ownedR, { ownedR = it }, label = { Text("R-кристаллы") }, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number), modifier = Modifier.fillMaxWidth(), singleLine = true)
-                    Spacer(Modifier.height(4.dp)); OutlinedTextField(ownedSR, { ownedSR = it }, label = { Text("SR-кристаллы") }, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number), modifier = Modifier.fillMaxWidth(), singleLine = true)
-                    Spacer(Modifier.height(4.dp)); OutlinedTextField(ownedGold, { ownedGold = it; ownedGoldGlobal = it }, label = { Text("Золото") }, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number), modifier = Modifier.fillMaxWidth(), singleLine = true)
+                    Spacer(Modifier.height(4.dp))
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        OutlinedTextField(ownedN, { ownedN = it.cappedDigits() }, label = { Text("N") }, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number), modifier = Modifier.weight(1f), singleLine = true)
+                        OutlinedTextField(ownedR, { ownedR = it.cappedDigits() }, label = { Text("R") }, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number), modifier = Modifier.weight(1f), singleLine = true)
+                        OutlinedTextField(ownedSR, { ownedSR = it.cappedDigits() }, label = { Text("SR") }, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number), modifier = Modifier.weight(1f), singleLine = true)
+                    }
+                    Spacer(Modifier.height(4.dp)); OutlinedTextField(ownedGold, { ownedGold = it.cappedDigits(); ownedGoldGlobal = ownedGold }, label = { Text("Золото") }, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number), modifier = Modifier.fillMaxWidth(), singleLine = true)
                     Spacer(Modifier.height(8.dp)); Text("Бутылки опыта:", style = MaterialTheme.typography.bodySmall)
                     Spacer(Modifier.height(4.dp))
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        OutlinedTextField(ownedBN, { ownedBN = it }, label = { Text("N") }, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number), modifier = Modifier.weight(1f), singleLine = true)
-                        OutlinedTextField(ownedBR, { ownedBR = it }, label = { Text("R") }, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number), modifier = Modifier.weight(1f), singleLine = true)
-                        OutlinedTextField(ownedBSR, { ownedBSR = it }, label = { Text("SR") }, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number), modifier = Modifier.weight(1f), singleLine = true)
-                        OutlinedTextField(ownedBSSR, { ownedBSSR = it }, label = { Text("SSR") }, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number), modifier = Modifier.weight(1f), singleLine = true)
+                        OutlinedTextField(ownedBN, { ownedBN = it.cappedDigits() }, label = { Text("N") }, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number), modifier = Modifier.weight(1f), singleLine = true)
+                        OutlinedTextField(ownedBR, { ownedBR = it.cappedDigits() }, label = { Text("R") }, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number), modifier = Modifier.weight(1f), singleLine = true)
+                        OutlinedTextField(ownedBSR, { ownedBSR = it.cappedDigits() }, label = { Text("SR") }, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number), modifier = Modifier.weight(1f), singleLine = true)
+                        OutlinedTextField(ownedBSSR, { ownedBSSR = it.cappedDigits() }, label = { Text("SSR") }, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number), modifier = Modifier.weight(1f), singleLine = true)
                     }
                     Spacer(Modifier.height(8.dp))
                     Text("Ещё нужно:", style = MaterialTheme.typography.titleSmall, color = MaterialTheme.colorScheme.primary)
