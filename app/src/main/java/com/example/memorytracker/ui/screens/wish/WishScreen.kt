@@ -1,56 +1,110 @@
 package com.example.memorytracker.ui.screens.wish
 
-import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Menu
-import androidx.compose.material3.*
-import androidx.compose.runtime.*
+import androidx.compose.material3.Card
+import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.FilterChip
+import androidx.compose.material3.FilterChipDefaults
+import androidx.compose.material3.FloatingActionButton
+import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Scaffold
+import androidx.compose.material3.Text
+import androidx.compose.material3.TopAppBar
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.example.memorytracker.AppModule
+import com.example.memorytracker.data.local.entity.WishRecordEntity
+import java.util.Locale
 
+private val RARITY_COLORS = mapOf(
+    "5" to Color(0xFFFFA500),
+    "4" to Color(0xFF7B61FF),
+    "3" to Color(0xFF3B82F6)
+)
+
+/**
+ * Счётчик желаний: реальные данные из wish_record. Порядок -- от новых
+ * к старым (как в игре). "№" и "Гарант" считаются по хронологии
+ * (по id записи): гарант -- сколько круток прошло с последней 4★/5★
+ * включительно.
+ */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun WishScreen(onBack: () -> Unit) {
-    var selectedTab by remember { mutableIntStateOf(0) }
-    val tabs = listOf("Ивентовый", "Рераны", "Станд.")
+    var records by remember { mutableStateOf<List<WishRecordEntity>>(emptyList()) }
+    var cardNames by remember { mutableStateOf<Map<String, String>>(emptyMap()) }
+
+    LaunchedEffect(Unit) {
+        records = AppModule.wishRepository.getAll()
+        cardNames = AppModule.memoryRepository.getAllFromDatabase()
+            .associate { it.pageName to it.name }
+    }
 
     var selectedRarities by remember { mutableStateOf(setOf("5", "4", "3")) }
 
-    val bannerData = listOf(
-        BannerStats(
-            totalWishes = 7, pity5 = 70, pity4 = 10, avg5 = 3.5, avgPercent5 = 28.5,
-            sampleHistory = listOf(
-                HistoryEntry("5★", "Sylus: Rain...", "Rainlit Night", 4, 4, "05-14", Color(0xFFFFA500)),
-                HistoryEntry("4★", "Zayne: Gentle...", "Rainlit Night", 2, 2, "05-12", Color(0xFF7B61FF)),
-            )
-        ),
-        BannerStats(
-            totalWishes = 3, pity5 = 55, pity4 = 2, avg5 = 4.0, avgPercent5 = 33.3,
-            sampleHistory = listOf(
-                HistoryEntry("5★", "Rafayel: Mist...", "Submerged Eclipse Rerun", 3, 3, "04-28", Color(0xFFFFA500)),
-            )
-        ),
-        BannerStats(
-            totalWishes = 12, pity5 = 30, pity4 = 8, avg5 = 2.8, avgPercent5 = 25.0,
-            sampleHistory = listOf(
-                HistoryEntry("5★", "Caleb: Vinesurge...", "XSpace Echo", 12, 12, "05-01", Color(0xFFFFA500)),
-                HistoryEntry("4★", "Xavier: Floral...", "XSpace Echo", 5, 5, "04-25", Color(0xFF7B61FF)),
-                HistoryEntry("3★", "Zayne: Work Plan", "XSpace Echo", 1, 1, "04-20", Color(0xFF3B82F6)),
-            )
-        ),
-    )
-    val currentBanner = bannerData[selectedTab]
+    val chronological = remember(records) { records.sortedBy { it.id } }
+    val guaranteeById = remember(chronological) {
+        val map = HashMap<Long, Int>()
+        var counter = 0
+        for (r in chronological) {
+            counter = if (r.rarity == "4" || r.rarity == "5") 1 else counter + 1
+            map[r.id] = counter
+        }
+        map
+    }
+    val numberById = remember(chronological) {
+        chronological.mapIndexed { index, r -> r.id to index + 1 }.toMap()
+    }
+
+    val total = records.size
+    val count5 = records.count { it.rarity == "5" }
+    val pity5 = records.indexOfFirst { it.rarity == "5" }.let { if (it == -1) total else it }
+    val pity4 = records.indexOfFirst { it.rarity == "4" || it.rarity == "5" }
+        .let { if (it == -1) total else it }
+    val fivesPositions = chronological.mapIndexedNotNull { i, r ->
+        if (r.rarity == "5") i + 1 else null
+    }
+    val avg5 = if (fivesPositions.size >= 2) {
+        fivesPositions.zipWithNext().map { (a, b) -> b - a }.average()
+    } else {
+        null
+    }
+    val percent5 = if (total > 0) count5 * 100.0 / total else 0.0
+
+    val displayList = remember(records) { records.sortedByDescending { it.id } }
+    val shown = displayList.filter { it.rarity in selectedRarities }
 
     fun toggleRarity(rarity: String) {
-        selectedRarities = if (rarity in selectedRarities) selectedRarities - rarity else selectedRarities + rarity
+        selectedRarities =
+            if (rarity in selectedRarities) selectedRarities - rarity else selectedRarities + rarity
     }
 
     Scaffold(
@@ -66,7 +120,7 @@ fun WishScreen(onBack: () -> Unit) {
         },
         floatingActionButton = {
             FloatingActionButton(
-                onClick = { /* TODO */ },
+                onClick = { /* TODO: ручное добавление крутки */ },
                 containerColor = Color(0xFF7B61FF)
             ) {
                 Icon(Icons.Default.Add, "Добавить", tint = Color.White)
@@ -74,26 +128,18 @@ fun WishScreen(onBack: () -> Unit) {
         }
     ) { padding ->
         Column(modifier = Modifier.fillMaxSize().padding(padding)) {
-            TabRow(
-                selectedTabIndex = selectedTab,
-                containerColor = Color(0xFF7B61FF),
-                contentColor = Color.White
-            ) {
-                tabs.forEachIndexed { index, title ->
-                    Tab(
-                        selected = selectedTab == index,
-                        onClick = { selectedTab = index },
-                        text = { Text(title, color = if (selectedTab == index) Color.White else Color.White.copy(alpha = 0.6f)) }
-                    )
-                }
-            }
-
             Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                StatCard("Всего сделано круток", "${currentBanner.totalWishes}")
-                StatCard("Круток до следующей 5★", "${currentBanner.pity5}")
-                StatCard("Круток до следующей 4★", "${currentBanner.pity4}")
-                StatCard("Средняя крутка выпадения 5★\n(сумма гарантов / кол-во 5★)", "${currentBanner.avg5}")
-                StatCard("Средний % 5★ от всех круток\n(кол-во 5★ / всего круток)", "${currentBanner.avgPercent5}%")
+                StatCard("Всего сделано круток", "$total")
+                StatCard("Круток после последней 5★", "$pity5")
+                StatCard("Круток после последней 4★/5★", "$pity4")
+                StatCard(
+                    "Средняя крутка выпадения 5★\n(между соседними 5★)",
+                    avg5?.let { String.format(Locale.US, "%.1f", it) } ?: "—"
+                )
+                StatCard(
+                    "Средний % 5★ от всех круток",
+                    String.format(Locale.US, "%.1f%%", percent5)
+                )
             }
 
             Row(
@@ -150,19 +196,48 @@ fun WishScreen(onBack: () -> Unit) {
                 contentPadding = PaddingValues(12.dp),
                 verticalArrangement = Arrangement.spacedBy(4.dp)
             ) {
-                items(bannerData[selectedTab].sampleHistory.size) { index ->
-                    val entry = bannerData[selectedTab].sampleHistory[index]
+                items(shown.size) { index ->
+                    val record = shown[index]
                     Row(
                         modifier = Modifier.fillMaxWidth().padding(vertical = 4.dp),
                         horizontalArrangement = Arrangement.spacedBy(8.dp),
                         verticalAlignment = Alignment.CenterVertically
                     ) {
-                        Text(entry.rarity, color = entry.color, style = MaterialTheme.typography.bodySmall, modifier = Modifier.width(20.dp))
-                        Text(entry.name, style = MaterialTheme.typography.bodySmall, modifier = Modifier.weight(2f), maxLines = 1)
-                        Text(entry.banner, style = MaterialTheme.typography.bodySmall, modifier = Modifier.weight(1.5f), maxLines = 1, fontSize = 11.sp)
-                        Text("${entry.guarantee}", style = MaterialTheme.typography.bodySmall, modifier = Modifier.width(40.dp))
-                        Text("${entry.number}", style = MaterialTheme.typography.bodySmall, modifier = Modifier.width(25.dp))
-                        Text(entry.time, style = MaterialTheme.typography.bodySmall, fontSize = 11.sp, modifier = Modifier.width(40.dp))
+                        Text(
+                            "${record.rarity}★",
+                            color = RARITY_COLORS[record.rarity] ?: MaterialTheme.colorScheme.onSurface,
+                            style = MaterialTheme.typography.bodySmall,
+                            modifier = Modifier.width(20.dp)
+                        )
+                        Text(
+                            cardNames[record.memoryPageName] ?: record.memoryPageName,
+                            style = MaterialTheme.typography.bodySmall,
+                            modifier = Modifier.weight(2f),
+                            maxLines = 1
+                        )
+                        Text(
+                            record.bannerName ?: "—",
+                            style = MaterialTheme.typography.bodySmall,
+                            modifier = Modifier.weight(1.5f),
+                            maxLines = 1,
+                            fontSize = 11.sp
+                        )
+                        Text(
+                            "${guaranteeById[record.id] ?: 0}",
+                            style = MaterialTheme.typography.bodySmall,
+                            modifier = Modifier.width(40.dp)
+                        )
+                        Text(
+                            "${numberById[record.id] ?: 0}",
+                            style = MaterialTheme.typography.bodySmall,
+                            modifier = Modifier.width(25.dp)
+                        )
+                        Text(
+                            record.pulledAt.substring(5, 10),
+                            style = MaterialTheme.typography.bodySmall,
+                            fontSize = 11.sp,
+                            modifier = Modifier.width(40.dp)
+                        )
                     }
                 }
             }
@@ -197,26 +272,3 @@ fun StatCard(label: String, value: String) {
         }
     }
 }
-
-data class BannerStats(
-    val totalWishes: Int,
-    val pity5: Int,
-    val pity4: Int,
-    val avg5: Double,
-    val avgPercent5: Double,
-    val sampleHistory: List<HistoryEntry> = listOf(
-        HistoryEntry("5★", "Sylus: Rain...", "Rainlit Night", 4, 4, "05-14", Color(0xFFFFA500)),
-        HistoryEntry("4★", "Zayne: Gentle...", "XSpace Echo", 7, 7, "05-12", Color(0xFF7B61FF)),
-        HistoryEntry("3★", "Xavier: Star...", "XSpace Echo", 1, 1, "05-10", Color(0xFF3B82F6)),
-    )
-)
-
-data class HistoryEntry(
-    val rarity: String,
-    val name: String,
-    val banner: String,
-    val guarantee: Int,
-    val number: Int,
-    val time: String,
-    val color: Color
-)
