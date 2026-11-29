@@ -1,5 +1,6 @@
 package com.example.memorytracker.ui.screens.wish
 
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
@@ -10,6 +11,7 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
@@ -38,10 +40,14 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.example.memorytracker.AppModule
+import com.example.memorytracker.data.local.entity.BannerEntity
 import com.example.memorytracker.data.local.entity.WishRecordEntity
+import com.example.memorytracker.data.repository.BannerClassifier
+import com.example.memorytracker.data.repository.computeGuarantees
 import java.util.Locale
 
 private val RARITY_COLORS = mapOf(
@@ -50,45 +56,71 @@ private val RARITY_COLORS = mapOf(
     "3" to Color(0xFF3B82F6)
 )
 
+// Вкладки типов баннеров. "Прочее" добавляется в конец, только если есть
+// крутки, чей баннер не удалось определить (BannerClassifier.UNKNOWN).
+private val POOL_TABS = listOf(
+    BannerClassifier.LIMITED to "Ивент",
+    BannerClassifier.RERUN to "Рераны",
+    BannerClassifier.SPECIAL to "Специальный",
+    BannerClassifier.PERMANENT to "Стандарт",
+    BannerClassifier.BEGINNER to "Новичок"
+)
+
 /**
- * Счётчик желаний: реальные данные из wish_record. Порядок -- от новых
- * к старым (как в игре). "№" и "Гарант" считаются по хронологии
- * (по id записи): гарант -- сколько круток прошло с последней 4★/5★
- * включительно.
+ * Счётчик желаний: реальные данные из wish_record, разделённые по типам
+ * баннеров. Пул каждой крутки определяет BannerClassifier -- по названию
+ * баннера и датам его проведения из таблицы banner. Статистика и "Гарант"
+ * считаются внутри выбранного пула. Хронология -- по времени крутки
+ * (не по порядку вставки в базу): отсканированные позже старые крутки
+ * встают на своё место. Показ -- от новых к старым, как в игре.
  */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun WishScreen(onBack: () -> Unit) {
     var records by remember { mutableStateOf<List<WishRecordEntity>>(emptyList()) }
+    var banners by remember { mutableStateOf<List<BannerEntity>>(emptyList()) }
     var cardNames by remember { mutableStateOf<Map<String, String>>(emptyMap()) }
 
-    LaunchedEffect(Unit) {
+    // Перечитываем и по apiSyncVersion: экран может открыться раньше
+    // конца синхронизации -- тогда баннеры догрузятся сами
+    val syncVersion = AppModule.apiSyncVersion.intValue
+    LaunchedEffect(syncVersion) {
         records = AppModule.wishRepository.getAll()
+        banners = AppModule.bannerRepository.getAll()
         cardNames = AppModule.memoryRepository.getAllFromDatabase()
             .associate { it.pageName to it.name }
     }
 
+    var selectedPool by remember { mutableStateOf(BannerClassifier.LIMITED) }
     var selectedRarities by remember { mutableStateOf(setOf("5", "4", "3")) }
 
-    val chronological = remember(records) { records.sortedBy { it.id } }
-    val guaranteeById = remember(chronological) {
-        val map = HashMap<Long, Int>()
-        var counter = 0
-        for (r in chronological) {
-            counter = if (r.rarity == "4" || r.rarity == "5") 1 else counter + 1
-            map[r.id] = counter
-        }
-        map
+    val poolById = remember(records, banners, cardNames) {
+        BannerClassifier.classifyAll(records, banners, cardNames)
     }
-    val numberById = remember(chronological) {
-        chronological.mapIndexed { index, r -> r.id to index + 1 }.toMap()
+    val hasUnknown = remember(poolById) { poolById.values.any { it == BannerClassifier.UNKNOWN } }
+    // Вкладка "Прочее" исчезает, когда нераспознанных круток не осталось
+    val pool = if (selectedPool == BannerClassifier.UNKNOWN && !hasUnknown) {
+        BannerClassifier.LIMITED
+    } else {
+        selectedPool
     }
 
-    val total = records.size
-    val count5 = records.count { it.rarity == "5" }
-    val pity5 = records.indexOfFirst { it.rarity == "5" }.let { if (it == -1) total else it }
-    val pity4 = records.indexOfFirst { it.rarity == "4" || it.rarity == "5" }
-        .let { if (it == -1) total else it }
+    // Крутки выбранного пула, от новых к старым. Хронология -- по времени
+    // крутки; id -- тай-брейк для круток одной секунды (мультипул вставляется
+    // в базу от старых к новым, см. OcrScanRepository.orderRowsForCommit).
+    val poolRecords = remember(records, poolById, pool) {
+        records.filter { poolById[it.id] == pool }
+            .sortedWith(
+                compareByDescending<WishRecordEntity> { it.pulledAt }
+                    .thenByDescending { it.id }
+            )
+    }
+    val chronological = remember(poolRecords) { poolRecords.reversed() }
+    val guaranteeById = remember(chronological) { computeGuarantees(chronological) }
+
+    val total = poolRecords.size
+    val count5 = poolRecords.count { it.rarity == "5" }
+    val pity5 = poolRecords.indexOfFirst { it.rarity == "5" }.let { if (it == -1) total else it }
     val fivesPositions = chronological.mapIndexedNotNull { i, r ->
         if (r.rarity == "5") i + 1 else null
     }
@@ -99,8 +131,7 @@ fun WishScreen(onBack: () -> Unit) {
     }
     val percent5 = if (total > 0) count5 * 100.0 / total else 0.0
 
-    val displayList = remember(records) { records.sortedByDescending { it.id } }
-    val shown = displayList.filter { it.rarity in selectedRarities }
+    val shown = poolRecords.filter { it.rarity in selectedRarities }
 
     fun toggleRarity(rarity: String) {
         selectedRarities =
@@ -128,10 +159,38 @@ fun WishScreen(onBack: () -> Unit) {
         }
     ) { padding ->
         Column(modifier = Modifier.fillMaxSize().padding(padding)) {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .horizontalScroll(rememberScrollState())
+                    .padding(horizontal = 12.dp),
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                val tabs = if (hasUnknown) {
+                    POOL_TABS + (BannerClassifier.UNKNOWN to "Прочее")
+                } else {
+                    POOL_TABS
+                }
+                tabs.forEach { (poolType, label) ->
+                    FilterChip(
+                        selected = pool == poolType,
+                        onClick = { selectedPool = poolType },
+                        label = {
+                            Text(
+                                label,
+                                color = if (pool == poolType) Color.White else Color.Gray
+                            )
+                        },
+                        colors = FilterChipDefaults.filterChipColors(
+                            selectedContainerColor = Color(0xFF7B61FF)
+                        )
+                    )
+                }
+            }
+
             Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
                 StatCard("Всего сделано круток", "$total")
                 StatCard("Круток после последней 5★", "$pity5")
-                StatCard("Круток после последней 4★/5★", "$pity4")
                 StatCard(
                     "Средняя крутка выпадения 5★\n(между соседними 5★)",
                     avg5?.let { String.format(Locale.US, "%.1f", it) } ?: "—"
@@ -185,7 +244,6 @@ fun WishScreen(onBack: () -> Unit) {
                 Text("Карта", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.weight(2f))
                 Text("Баннер", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.weight(1.5f))
                 Text("Гарант", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.width(40.dp))
-                Text("№", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.width(25.dp))
                 Text("Время", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.width(40.dp))
             }
 
@@ -213,24 +271,21 @@ fun WishScreen(onBack: () -> Unit) {
                             cardNames[record.memoryPageName] ?: record.memoryPageName,
                             style = MaterialTheme.typography.bodySmall,
                             modifier = Modifier.weight(2f),
-                            maxLines = 1
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
                         )
                         Text(
                             record.bannerName ?: "—",
                             style = MaterialTheme.typography.bodySmall,
                             modifier = Modifier.weight(1.5f),
                             maxLines = 1,
-                            fontSize = 11.sp
+                            fontSize = 11.sp,
+                            overflow = TextOverflow.Ellipsis
                         )
                         Text(
                             "${guaranteeById[record.id] ?: 0}",
                             style = MaterialTheme.typography.bodySmall,
                             modifier = Modifier.width(40.dp)
-                        )
-                        Text(
-                            "${numberById[record.id] ?: 0}",
-                            style = MaterialTheme.typography.bodySmall,
-                            modifier = Modifier.width(25.dp)
                         )
                         Text(
                             record.pulledAt.substring(5, 10),

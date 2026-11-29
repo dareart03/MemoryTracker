@@ -38,3 +38,31 @@ class WishRepository(
 
     suspend fun getTotalCount(): Int = wishDao.getTotalCount()
 }
+
+/**
+ * "Гарант" для каждой записи: сколько круток прошло с последней карты
+ * того же типа или выше, включая текущую (id -> число). Поэтому у 3★
+ * всегда 1 (любая карта -- 3★ или выше), у 4★ -- до 10 (гарантия игры:
+ * 4★ падает хотя бы раз в 10 круток), у 5★ -- до 70; 4★ гарант 5★
+ * не сбрасывает. [chronological] -- записи от старых к новым.
+ */
+internal fun computeGuarantees(chronological: List<WishRecordEntity>): Map<Long, Int> {
+    val map = HashMap<Long, Int>()
+    var last4Plus = -1
+    var last5 = -1
+    chronological.forEachIndexed { index, record ->
+        when (record.rarity) {
+            "5" -> {
+                map[record.id] = index - last5
+                last5 = index
+                last4Plus = index
+            }
+            "4" -> {
+                map[record.id] = index - last4Plus
+                last4Plus = index
+            }
+            else -> map[record.id] = 1
+        }
+    }
+    return map
+}
