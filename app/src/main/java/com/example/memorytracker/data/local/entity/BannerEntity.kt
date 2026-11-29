@@ -20,5 +20,14 @@ data class BannerEntity(
     val endDate: String,
 
     @ColumnInfo(name = "featured_memories")
-    val featuredMemories: String
+    val featuredMemories: String,
+
+    // Wiki-страница баннера: в игре баннер может называться по странице,
+    // а не по name (напр. page "Heating Up" у "Heating Up Rerun (2026)").
+    @ColumnInfo(name = "page")
+    val page: String = "",
+
+    // Альтернативные названия через ";;" (поле aliases в API).
+    @ColumnInfo(name = "aliases")
+    val aliases: String = ""
 )

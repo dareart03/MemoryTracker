@@ -31,29 +31,39 @@ data class MemoryDto(
     @SerializedName("portraitArt") val portraitArt: String = ""
 )
 
+// ВАЖНО: все поля nullable. Gson создаёт объект в обход kotlin-конструктора
+// и НЕ применяет значения по умолчанию: отсутствующее в JSON поле остаётся
+// null независимо от объявленного типа. Неnull-поле с дефолтом здесь --
+// минa: обращение к нему падает с NPE на ровном месте (так синхронизация
+// баннеров молча умирала после deleteAll, оставляя таблицу пустой).
 data class BannerDto(
-    @SerializedName("page") val page: String,
-    @SerializedName("name") val name: String,
-    @SerializedName("kind") val kind: String = "",
-    @SerializedName("wikiType") val wikiType: String = "",
-    @SerializedName("startDate") val startDate: String = "",
-    @SerializedName("endDate") val endDate: String = "",
-    @SerializedName("featuredMemories") val featuredMemories: List<String> = emptyList(),
-    @SerializedName("status") val status: String = ""
+    @SerializedName("page") val page: String? = null,
+    @SerializedName("name") val name: String? = null,
+    @SerializedName("kind") val kind: String? = null,
+    @SerializedName("wikiType") val wikiType: String? = null,
+    @SerializedName("startDate") val startDate: String? = null,
+    @SerializedName("endDate") val endDate: String? = null,
+    @SerializedName("featuredMemories") val featuredMemories: List<String>? = null,
+    // Альтернативные названия баннера (в игре баннер может называться
+    // не так, как в name) -- для сопоставления с OCR истории круток.
+    @SerializedName("aliases") val aliases: List<String>? = null,
+    @SerializedName("status") val status: String? = null
 )
 
 // Ивент/промо (10 Days With You, промисы, ивент-магазины и т.п.).
 // Даты, как у баннеров; relatedMemories -- карты, с которыми ивент
 // связан напрямую (награда промиса, фича-ивент и т.п.), по ним детали
 // карты показывают ивент с датами в блоке "Доступно из:".
+// Поля nullable по той же причине, что у BannerDto: Gson не применяет
+// kotlin-дефолты, отсутствующее поле приезжает null.
 data class EventDto(
-    @SerializedName("page") val page: String,
-    @SerializedName("name") val name: String,
-    @SerializedName("kind") val kind: String = "",
-    @SerializedName("startDate") val startDate: String = "",
-    @SerializedName("endDate") val endDate: String = "",
-    @SerializedName("series") val series: String = "",
-    @SerializedName("relatedMemories") val relatedMemories: List<String> = emptyList()
+    @SerializedName("page") val page: String? = null,
+    @SerializedName("name") val name: String? = null,
+    @SerializedName("kind") val kind: String? = null,
+    @SerializedName("startDate") val startDate: String? = null,
+    @SerializedName("endDate") val endDate: String? = null,
+    @SerializedName("series") val series: String? = null,
+    @SerializedName("relatedMemories") val relatedMemories: List<String>? = null
 )
 
 data class AchievementDto(

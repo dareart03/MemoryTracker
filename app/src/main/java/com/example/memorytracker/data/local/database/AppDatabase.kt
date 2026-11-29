@@ -35,7 +35,7 @@ import com.example.memorytracker.data.local.entity.WishRecordEntity
         OcrScanRowEntity::class,
         EventEntity::class
     ],
-    version = 7,
+    version = 8,
     exportSchema = false
 )
 abstract class AppDatabase : RoomDatabase() {
@@ -168,6 +168,22 @@ abstract class AppDatabase : RoomDatabase() {
             }
         }
 
+        // Миграция 7 -> 8: у баннеров появились wiki-страница и
+        // альтернативные названия (page и aliases в API). Нужны, чтобы
+        // OCR истории круток и разделение по пулам на экране счётчика
+        // узнавали баннер по любому его игровому названию. Таблица
+        // целиком перезаписывается при синхронизации с API.
+        val MIGRATION_7_8 = object : Migration(7, 8) {
+            override fun migrate(database: SupportSQLiteDatabase) {
+                database.execSQL(
+                    "ALTER TABLE banner ADD COLUMN page TEXT NOT NULL DEFAULT ''"
+                )
+                database.execSQL(
+                    "ALTER TABLE banner ADD COLUMN aliases TEXT NOT NULL DEFAULT ''"
+                )
+            }
+        }
+
         fun getDatabase(context: Context): AppDatabase {
             return INSTANCE ?: synchronized(this) {
                 val instance = Room.databaseBuilder(
@@ -180,7 +196,8 @@ abstract class AppDatabase : RoomDatabase() {
                         MIGRATION_3_4,
                         MIGRATION_4_5,
                         MIGRATION_5_6,
-                        MIGRATION_6_7
+                        MIGRATION_6_7,
+                        MIGRATION_7_8
                     )
                     .fallbackToDestructiveMigration(false)
                     .build()
