@@ -55,6 +55,18 @@ interface WishRecordDao {
     )
     suspend fun getPullCounts(): List<WishCountGroup>
 
+    // Повторное сканирование страницы, у которой раньше не распознался
+    // баннер: дедуп помечает строки как EXISTING и не вставляет их, поэтому
+    // имя баннера дозаписываем в уже сохранённые записи отдельно.
+    @Query(
+        """
+        UPDATE wish_record SET banner_name = :banner
+        WHERE (banner_name IS NULL OR banner_name = '')
+          AND memory_page_name = :page AND rarity = :rarity AND pulled_at = :time
+        """
+    )
+    suspend fun backfillBanner(banner: String, page: String, rarity: String, time: String): Int
+
     @Query("DELETE FROM wish_record")
     suspend fun deleteAll()
 }

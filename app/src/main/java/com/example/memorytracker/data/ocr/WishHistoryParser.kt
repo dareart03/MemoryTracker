@@ -49,6 +49,14 @@ object WishHistoryParser {
     private val HEADER_WORDS = setOf("type", "name", "time")
     private val RARITY_PREFIX = Regex("""^[★✦*]?\s*([345])\b.*""")
 
+    // Шапка таблицы: блок, целиком состоящий из слов-заголовков колонок.
+    // ML Kit на разных устройствах то дробит её на "Type"/"Name"/"Time",
+    // то склеивает в один блок "Type Name Time" -- принимаем оба варианта.
+    private fun isHeaderText(text: String): Boolean {
+        val words = text.trim().lowercase().split(Regex("""\s+""")).filter { it.isNotEmpty() }
+        return words.isNotEmpty() && words.all { it in HEADER_WORDS }
+    }
+
     // Редкость, склеенная с именем в одном блоке: "3-Star Zayne: ..." --
     // на реальных кадрах OCR иногда не разделяет ячейку редкости и имя
     private val MERGED_RARITY_PREFIX = Regex("""^\s*[★✦*]?\s*([345])\s*[-–—.]?\s*[A-Za-z]{0,4}\s+""")
@@ -56,7 +64,7 @@ object WishHistoryParser {
     // Строки таблицы выше этого порога по вертикали друг к другу
     // не относятся (шаг строк ~90px на реальных кадрах)
     private const val MAX_ROW_HALF_HEIGHT = 60
-    private const val BANNER_DISTANCE_ABOVE_HEADER = 280
+    private const val BANNER_DISTANCE_ABOVE_TABLE = 380
 
     private fun isRarityCell(text: String): Boolean {
         val t = text.trim()
@@ -106,7 +114,7 @@ object WishHistoryParser {
             (rarityX == null || b.centerX > rarityX + 40) &&
                 b.centerX < dateX - 10 &&
                 DATE_IN_TEXT.find(b.text) == null &&
-                b.text.trim().lowercase() !in HEADER_WORDS &&
+                !isHeaderText(b.text) &&
                 OcrParsers.normalizeRarity(b.text) == null
         }
 
@@ -177,20 +185,23 @@ object WishHistoryParser {
             .sortedBy { it.y }
             .map { ParsedWishRow(it.rarity, it.nameRaw, it.timeRaw, it.timeCanonical) }
 
-        // 4. Баннер: ближайший к шапке текстовый блок над ней
+        // 4. Баннер: ближайший текстовый блок над таблицей. Ориентир --
+        // шапка, но ML Kit то дробит её на слова, то склеивает с названием
+        // баннера в один блок; если шапки нет, нижней границей служит
+        // первая строка таблицы (строки якорятся по датам и не теряются).
         val headerTop = blocks
-            .filter { it.text.trim().lowercase() in HEADER_WORDS }
+            .filter { isHeaderText(it.text) }
             .minOfOrNull { it.top }
-        val bannerName = headerTop?.let { headerY ->
-            blocks.filter {
-                it.bottom < headerY &&
-                    headerY - it.centerY < BANNER_DISTANCE_ABOVE_HEADER &&
-                    DATE_IN_TEXT.find(it.text) == null &&
-                    OcrParsers.normalizeRarity(it.text) == null &&
-                    it.text.trim().lowercase() !in HEADER_WORDS &&
-                    it.text.isNotBlank()
-            }.maxByOrNull { it.centerY }?.text
-        }?.trim(' ', '^')
+        val tableTop = headerTop ?: (anchors.first().block.top - 10)
+        val bannerName = blocks.filter {
+            it.bottom < tableTop &&
+                tableTop - it.centerY < BANNER_DISTANCE_ABOVE_TABLE &&
+                DATE_IN_TEXT.find(it.text) == null &&
+                OcrParsers.normalizeRarity(it.text) == null &&
+                !isHeaderText(it.text) &&
+                it.text.isNotBlank()
+        }.maxByOrNull { it.centerY }?.text
+            ?.trim(' ', '^')
             // Стрелка выпадающего списка рядом с именем баннера распознаётся
             // мусором: "^", "А" и т.п. -- отрезаем хвостовой одиночный символ
             ?.replace(Regex("""\s*[˄∧ΛА]$"""), "")

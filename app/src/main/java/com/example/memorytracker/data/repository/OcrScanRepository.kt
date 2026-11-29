@@ -44,7 +44,7 @@ class OcrScanRepository(
         data object Duplicate : AddScanResult
     }
 
-    data class CommitResult(val inserted: Int)
+    data class CommitResult(val inserted: Int, val bannersBackfilled: Int = 0)
 
     suspend fun startSession(): Long = ocrDao.insertSession(
         OcrScanSessionEntity(
@@ -77,8 +77,29 @@ class OcrScanRepository(
         }
 
         val canonicalBanner = parsed.bannerName?.let { raw ->
-            val bannerCards = bannerDao.getAll().map { CardNameMatcher.Card(it.name, it.name) }
-            CardNameMatcher.match(raw, bannerCards)
+            val candidates = buildList {
+                bannerDao.getAll().forEach { banner ->
+                    add(CardNameMatcher.Card(banner.name, banner.name))
+                    // В игре баннер может называться по wiki-странице или
+                    // алиасу, а не по имени из API -- матчимся по всем
+                    // вариантам, но сохраняем каноническое имя.
+                    if (banner.page.isNotBlank()) {
+                        add(CardNameMatcher.Card(banner.name, banner.page))
+                    }
+                    banner.aliases.split(";;")
+                        .filter { it.isNotBlank() }
+                        .forEach { add(CardNameMatcher.Card(banner.name, it)) }
+                }
+                // Баннера новичка нет в данных API -- без него его крутки
+                // сохранялись бы вообще без имени баннера.
+                add(
+                    CardNameMatcher.Card(
+                        BannerClassifier.BEGINNER_BANNER_NAME,
+                        BannerClassifier.BEGINNER_BANNER_NAME
+                    )
+                )
+            }
+            CardNameMatcher.match(raw, candidates)
         }
 
         val contextPerRow = matchedNames.mapIndexed { index, pageName ->
@@ -208,14 +229,26 @@ class OcrScanRepository(
      * Сохраняет выбранные новые строки в wish_record (через
      * WishRepository.addRecord, чтобы флаги "получена"/ранг остались
      * консистентными), затем пересчитывает статусы и закрывает сессию.
+     * Строки EXISTING с распознанным баннером дозаписывают имя баннера
+     * в сохранённые ранее записи без него (повторный скан чинит старые
+     * данные, а не задваивает их).
+     *
+     * Вставка -- в хронологическом порядке (orderRowsForCommit): история
+     * в игре идёт от новых к старым, а id записи autoincrement, поэтому
+     * без сортировки крутки с одной меткой времени (мультипул) легли бы
+     * в базу в перевёрнутом порядке.
      */
     suspend fun commitSession(sessionId: Long): CommitResult {
         recompute(sessionId)
 
-        val toInsert = ocrDao.getRowsForSession(sessionId)
-            .filter { it.status == ScanRowStatus.NEW && it.selected }
-            // двойная страховка: в базу только полностью валидные строки
-            .filter { it.cardPageName != null && it.rarity != null && it.timeCanonical != null }
+        val sessionRows = ocrDao.getRowsForSession(sessionId)
+        val toInsert = orderRowsForCommit(
+            scans = ocrDao.getScans(sessionId),
+            rows = sessionRows
+                .filter { it.status == ScanRowStatus.NEW && it.selected }
+                // двойная страховка: в базу только полностью валидные строки
+                .filter { it.cardPageName != null && it.rarity != null && it.timeCanonical != null }
+        )
 
         var inserted = 0
         for (row in toInsert) {
@@ -230,9 +263,19 @@ class OcrScanRepository(
             inserted++
         }
 
+        var backfilled = 0
+        sessionRows
+            .filter { it.status == ScanRowStatus.EXISTING && !it.bannerName.isNullOrBlank() }
+            .filter { it.cardPageName != null && it.rarity != null && it.timeCanonical != null }
+            .forEach { row ->
+                backfilled += wishDao.backfillBanner(
+                    row.bannerName!!, row.cardPageName!!, row.rarity!!, row.timeCanonical!!
+                )
+            }
+
         recompute(sessionId)
         ocrDao.updateSessionStatus(sessionId, SessionStatus.COMMITTED)
-        return CommitResult(inserted)
+        return CommitResult(inserted, backfilled)
     }
 
     suspend fun discardSession(sessionId: Long) {
@@ -258,4 +301,35 @@ class OcrScanRepository(
         timeRaw = timeRaw,
         timeCanonical = timeCanonical
     )
+
+    companion object {
+        /**
+         * Порядок вставки строк сессии в wish_record -- от старых к новым.
+         * В игровой истории первая строка страницы -- самая новая крутка,
+         * а страницы с большим номером старше страниц с меньшим. Поэтому
+         * раскладываем: страницы от старшего номера к младшему (без номера
+         * -- после пронумерованных, между собой по id: позже отсканированная
+         * обычно старше), строки внутри страницы снизу вверх. Поверх --
+         * стабильная сортировка по времени: сводит страницы в общую
+         * хронологию, а при равном времени (мультипул в одну секунду)
+         * сохраняется разложенный порядок.
+         */
+        internal fun orderRowsForCommit(
+            scans: List<OcrScanEntity>,
+            rows: List<OcrScanRowEntity>
+        ): List<OcrScanRowEntity> {
+            val scanRank = HashMap<Long, Int>()
+            scans.sortedWith(
+                compareByDescending<OcrScanEntity> { it.pageNumber ?: Int.MIN_VALUE }
+                    .thenByDescending { it.id }
+            ).forEachIndexed { index, scan -> scanRank[scan.id] = index }
+
+            return rows
+                .sortedWith(
+                    compareBy<OcrScanRowEntity> { scanRank[it.scanId] ?: Int.MAX_VALUE }
+                        .thenByDescending { it.position }
+                )
+                .sortedBy { it.timeCanonical }
+        }
+    }
 }

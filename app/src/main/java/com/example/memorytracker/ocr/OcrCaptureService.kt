@@ -255,7 +255,13 @@ class OcrCaptureService : Service() {
             WindowManager.LayoutParams.MATCH_PARENT,
             WindowManager.LayoutParams.MATCH_PARENT,
             WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY,
-            WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE,
+            // FLAG_LAYOUT_IN_SCREEN: окно рамки должно покрывать экран целиком,
+            // включая статус-бар, -- кадр захватывается в полноэкранных
+            // координатах, и без флага сохранённая область смещалась вверх
+            // относительно нарисованной (в кадр попадало лишнее сверху,
+            // а низ области обрезался).
+            WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or
+                WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN,
             PixelFormat.TRANSLUCENT
         )
         runCatching { windowManager.addView(root, params) }

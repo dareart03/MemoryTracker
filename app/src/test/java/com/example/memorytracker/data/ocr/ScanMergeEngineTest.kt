@@ -141,6 +141,29 @@ class ScanMergeEngineTest {
         assertFalse(ScanMergeEngine.isSameScan(a, b + b.first().copy(rowId = 999)))
     }
 
+    @Test
+    fun `запись без баннера в базе засчитывается скану с распознанным баннером`() {
+        // Крутка сохранена, когда имя баннера ещё не распознавалось
+        // (OCR не прочитал или баннера не было в данных API), при
+        // повторном скане имя уже есть -- это та же запись, не новая.
+        val scans = listOf(
+            ScanMergeEngine.EngineScan(
+                scanId = 1,
+                rows = listOf(
+                    EngineRowStub.row(rowId = 1, pageName = "xavier_energy_drink", time = ScanFixtures.BATCH_TIME, banner = "Rippling Echo")
+                )
+            )
+        )
+        val dbCounts = mapOf(
+            ScanFixtures.key("xavier_energy_drink", "3", banner = "") to 1
+        )
+        val result = ScanMergeEngine.merge(scans, dbCounts)
+
+        assertEquals(0, result.summary.newCount)
+        assertEquals(1, result.summary.existingCount)
+        assertTrue(result.verdicts.none { it.selected })
+    }
+
     private object EngineRowStub {
         fun row(
             rowId: Long,

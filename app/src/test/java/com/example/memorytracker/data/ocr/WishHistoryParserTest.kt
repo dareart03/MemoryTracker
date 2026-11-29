@@ -213,6 +213,44 @@ class WishHistoryParserTest {
     }
 
     @Test
+    fun `склеенная шапка Type Name Time одним блоком не мешает найти баннер`() {
+        // На части устройств ML Kit отдаёт шапку таблицы одним блоком
+        // вместо трёх -- баннер всё равно должен находиться над ней
+        val merged = captureBlocks()
+            .filter { it.text !in listOf("Type", "Name", "Time") } +
+            b("Type Name Time", 189, 694, 800, 35)
+        val history = WishHistoryParser.parse(merged)
+
+        assertEquals("Once Upon a Frame", history.bannerName)
+        assertEquals(15, history.rows.size)
+    }
+
+    @Test
+    fun `без шапки таблицы баннер находится по первой строке`() {
+        // ML Kit может не распознать шапку вовсе -- ориентиром становится
+        // первая строка таблицы (строки якорятся по датам и не теряются)
+        val noHeader = captureBlocks().filter { it.text !in listOf("Type", "Name", "Time") }
+        val history = WishHistoryParser.parse(noHeader)
+
+        assertEquals("Once Upon a Frame", history.bannerName)
+        assertEquals(15, history.rows.size)
+    }
+
+    @Test
+    fun `шапка склеена с названием баннера в один блок`() {
+        // Худший случай: ML Kit слил баннер и шапку -- блок не считается
+        // шапкой, но баннер извлекается из него же, а мэтчер по вхождению
+        // отсечёт хвост из слов шапки
+        val glued = captureBlocks()
+            .filter { it.text !in listOf("Type", "Name", "Time", "Once Upon a Frame ^") } +
+            b("Once Upon a Frame Type Name Time", 380, 576, 700, 36)
+        val history = WishHistoryParser.parse(glued)
+
+        assertEquals("Once Upon a Frame Type Name Time", history.bannerName)
+        assertEquals(15, history.rows.size)
+    }
+
+    @Test
     fun `номер страницы без пагинатора отсутствует`() {
         val history = WishHistoryParser.parse(captureBlocks().filter { it.text != "1" })
         assertNull(history.pageNumber)

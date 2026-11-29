@@ -81,6 +81,12 @@ fun OcrScreen(onBack: () -> Unit) {
     var recognizedFor by remember { mutableStateOf(0) }
     var recognizing by remember { mutableStateOf(false) }
 
+    // Диагностика последнего кадра: что распозналось как баннер и
+    // загружена ли таблица баннеров (без неё имя не с чем сопоставить)
+    var lastParsedBanner by remember { mutableStateOf<String?>(null) }
+    var scanParsed by remember { mutableStateOf(false) }
+    var bannerCount by remember { mutableStateOf(-1) }
+
     // Сессия сканирования: все захваты до сохранения складываются в неё
     var sessionId by remember { mutableStateOf<Long?>(null) }
     var sessionRows by remember { mutableStateOf<List<OcrScanRowEntity>>(emptyList()) }
@@ -98,6 +104,7 @@ fun OcrScreen(onBack: () -> Unit) {
     LaunchedEffect(Unit) {
         cardNames = AppModule.memoryRepository.getAllFromDatabase()
             .associate { it.pageName to it.name }
+        bannerCount = AppModule.bannerRepository.getAll().size
 
         // Восстанавливаем открытую сессию: сканы по FAB сохраняются в базу
         // сразу, даже если экран при этом пересоздавался (выход через
@@ -207,6 +214,8 @@ fun OcrScreen(onBack: () -> Unit) {
                     RawBlock(it.text, it.box.left, it.box.top, it.box.width(), it.box.height())
                 }
             )
+            lastParsedBanner = history.bannerName
+            scanParsed = true
             if (history.rows.isNotEmpty()) {
                 val sid = sessionId ?: AppModule.ocrScanRepository.ensureOpenSession()
                     .also { sessionId = it }
@@ -483,16 +492,51 @@ fun OcrScreen(onBack: () -> Unit) {
                 )
             }
 
+            if (scanParsed) {
+                Text(
+                    "Баннер на кадре: " +
+                        (lastParsedBanner?.let { "«$it»" } ?: "не найден") +
+                        " · баннеров в базе: $bannerCount",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+                if (bannerCount == 0) {
+                    Text(
+                        "Таблица баннеров пуста — проверьте интернет и перезапустите " +
+                            "приложение, иначе названия баннеров не с чем сопоставить.",
+                        color = MaterialTheme.colorScheme.error,
+                        style = MaterialTheme.typography.bodySmall
+                    )
+                }
+            }
+
             if (sessionRows.isNotEmpty()) {
                 val newCount = sessionRows.count { it.status == ScanRowStatus.NEW }
                 val existingCount = sessionRows.count { it.status == ScanRowStatus.EXISTING }
                 val problemCount = sessionRows.count {
                     it.status == ScanRowStatus.NAME_UNMATCHED || it.status == ScanRowStatus.TIME_INVALID
                 }
+                // Сколько записей в базе можно починить: строка совпала
+                // с существующей записью и несёт распознанный баннер
+                val backfillable = sessionRows.count {
+                    it.status == ScanRowStatus.EXISTING && !it.bannerName.isNullOrBlank()
+                }
                 Text(
                     "Сессия: ${sessionRows.size} строк · новых: $newCount · в базе: $existingCount · проблем: $problemCount",
                     style = MaterialTheme.typography.titleSmall
                 )
+
+                val noBannerCount = sessionRows.count { it.bannerName.isNullOrBlank() }
+                if (noBannerCount > 0) {
+                    Text(
+                        "⚠ У $noBannerCount строк не определён баннер — в счётчике они попадут " +
+                            "в «Прочее». Проверьте, что рамка захвата включает название баннера " +
+                            "над таблицей, и отсканируйте страницы заново: баннер допишется " +
+                            "и в уже сохранённые записи.",
+                        color = MaterialTheme.colorScheme.error,
+                        style = MaterialTheme.typography.bodySmall
+                    )
+                }
 
                 Column {
                     sessionRows.forEach { row ->
@@ -568,16 +612,24 @@ fun OcrScreen(onBack: () -> Unit) {
                         val sid = sessionId ?: return@Button
                         scope.launch {
                             val result = AppModule.ocrScanRepository.commitSession(sid)
-                            commitMessage = "Сохранено круток: ${result.inserted}"
+                            commitMessage = buildString {
+                                append("Сохранено круток: ${result.inserted}")
+                                if (result.bannersBackfilled > 0) {
+                                    append(", дописан баннер у ${result.bannersBackfilled} записей")
+                                }
+                            }
                             sessionRows = AppModule.ocrScanRepository.sessionRows(sid)
                             sessionId = null
                             editMode = false
                         }
                     },
-                    enabled = sessionId != null && newCount > 0,
+                    enabled = sessionId != null && (newCount > 0 || backfillable > 0),
                     modifier = Modifier.fillMaxWidth()
                 ) {
-                    Text("Сохранить в базу данных ($newCount новых)")
+                    Text(
+                        if (newCount > 0) "Сохранить в базу данных ($newCount новых)"
+                        else "Дописать баннеры в существующие записи"
+                    )
                 }
             }
         }
